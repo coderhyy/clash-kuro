@@ -12,8 +12,8 @@
 
 - Nyanpasu [control.rs](https://github.com/libnyanpasu/clash-nyanpasu/blob/a3357300ecbae4a669ca1bcdb33d35aff32c0fc6/backend/nyanpasu-core/src/service/control.rs#L123) 使用独立 service 与安装参数；[sudo.rs](https://github.com/libnyanpasu/clash-nyanpasu/blob/a3357300ecbae4a669ca1bcdb33d35aff32c0fc6/backend/nyanpasu-core/src/utils/sudo.rs#L8) 将用户临时 shell 脚本交给 osascript 管理员执行。本方案不复制这个用户可写脚本/路径边界。
 - Verge Rev [安装入口](https://github.com/clash-verge-rev/clash-verge-rev/blob/14abc4c4ee82deb48e13d054a2f336c9d7888cc5/src-tauri/src/core/service.rs#L743) 委托独立 installer；[安装位置](https://github.com/clash-verge-rev/clash-verge-rev/blob/14abc4c4ee82deb48e13d054a2f336c9d7888cc5/src-tauri/src/core/service.rs#L250) 使用 LaunchDaemons/PrivilegedHelperTools；[stage_approved_core](https://github.com/clash-verge-rev/clash-verge-rev/blob/14abc4c4ee82deb48e13d054a2f336c9d7888cc5/src-tauri/src/core/service.rs#L789) 只运行管理员批准目录内 Core，并用摘要检测批准后的替换。其 IPC 依赖固定 v2.7.7；本文未将依赖内部认证视为已核验。
-- 本机 SDK 的 LOCAL_PEERTOKEN、kSecGuestAttributeAudit/SecCode 可用。[普通用户 C 实验](prototypes/peer-identity/README.md) 已接受固定 ad-hoc 原生 code、拒绝同 UID 不同 code，不证明 Electron 完整身份。
-- [安装原型](prototypes/helper-install/README.md) 本轮实际 **16/16** 通过；只使用临时目录、当前 UID 和标准库，无安装、服务或网络。真实 root/ACL/安装器尚未验证。
+- 本机 SDK 的 LOCAL_PEERTOKEN、kSecGuestAttributeAudit/SecCode 可用。已归档的普通用户 C 实验接受固定 ad-hoc 原生 code，并拒绝同 UID 不同 code。Electron 完整身份需单独验证。
+- 已归档的安装原型 **16/16** 通过，范围限于临时目录、当前 UID 和标准库。真实 root、ACL 及安装器需单独验证。
 
 ## 固定安装布局
 
@@ -95,7 +95,7 @@ App lease 到期/断连、Core crash、取消关机后恢复、helper 重启均�
 
 ## 当前安全检查点（2026-11-04，覆盖上文旧实现状态）
 
-上文“hardenedRuntime=false”“client.json只读”“正常Framework链接一律拒绝”“有限broker/route未实现”仅对应历史检查点。当前候选与具体证据见[Electron验证报告](electron-auth-verification.md)：15个Mach-O均runtime，最小entitlement限制、seal/ASAR/fuse校验、14/14普通用户隔离启动/UI/IPC与环境/调试负例、3/3离线篡改/重签pin比较通过。`GrantFileProtocolExtraPrivileges`因实际渲染兼容对照保留true；该候选不在root保护位置，不宣称完整Chromium/DYLD攻击面或生产RPC动态鉴权通过。
+上文“hardenedRuntime=false”“client.json只读”“正常Framework链接一律拒绝”“有限broker/route未实现”仅对应历史检查点。已归档的 Electron 验证报告记录了 15 个 Mach-O 的 runtime、最小 entitlement、seal/ASAR/fuse 核验、14/14 普通用户隔离启动/UI/IPC 与环境/调试负例，以及 3/3 离线篡改/重签 pin 对照。`GrantFileProtocolExtraPrivileges` 因实际渲染兼容对照保留 true。该候选的结果限于非 root 保护位置的测试，不覆盖完整 Chromium/DYLD 攻击面或生产 RPC 动态鉴权。归档索引见[验收摘要](evidence/README.md)。
 
 固定受保护客户端目标改为`/Library/Application Support/Clash Kuro/Client/Clash Kuro.app`。安装manifest的可选完整pin、受限Framework内部相对链接、精确pin卸载已接生产代码并有普通用户临时fixture；卸载保留App。包显式禁用主App与ChildBundles的relocation/version skip。安装仍fresh-only，升级与partial恢复、管理员批准package与Installer实际消费的稳定字节绑定、真实root/ACL/动态peer鉴权仍待验证。安装级授权是精确App版本的长期有限能力，不是逐次点击证明。
 

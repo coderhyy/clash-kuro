@@ -1,6 +1,6 @@
 # 固定 Core 控制实验：离线源码核对
 
-2026-11-05。范围仅固定配置、argv、workdir、资源路径、环境与 Unix 控制 API；未运行 Core / `-t`，未改源码、安装或系统网络。结论不能代替下一冻结产物的真实执行授权。已有 normal 结果见 [639c64f 记录](evidence/core-control-execution-639c64f/RESULT.md)：Core 在控制就绪前自行退出 1，stdio 为 `/dev/null`，确切原因仍未知。
+2026-11-05。范围仅固定配置、argv、workdir、资源路径、环境与 Unix 控制 API；未运行 Core / `-t`，未改源码、安装或系统网络。结论不能代替下一冻结产物的真实执行授权。已归档的 `639c64f` 记录显示 Core 在控制就绪前自行退出 1，stdio 为 `/dev/null`，确切原因仍未知。归档索引见[验收摘要](evidence/README.md)。
 
 ## 一手源码身份
 

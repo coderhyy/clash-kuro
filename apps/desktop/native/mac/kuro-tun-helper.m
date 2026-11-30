@@ -429,7 +429,7 @@ static int ServeAt(NSString *prefix,uid_t owner,KuroTunService *service) {
 }
 static int Serve(void) {return ServeAt(@"",0,ProductionService());}
 
-#if !defined(KURO_TESTING) && !defined(KURO_CORE_EXPERIMENT)
+#ifndef KURO_TESTING
 int main(int argc, const char **argv) {
   @autoreleasepool {
     if (geteuid() != 0 || argc != 2) { fprintf(stderr, "root-only fixed CLI: --serve | --preflight-install | --install | --uninstall\n"); return 1; }

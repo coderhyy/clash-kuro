@@ -26,7 +26,7 @@ Owner: [04 主票](04-macos-privileged-adapter.md) 的负责 agent；主会话�
 
 2026-11-04：与 12 调用者身份及 10 生命周期测试并行启动安装安全方案和隔离原型。当前仅验证准备，不将临时目录测试当成真实 root 权限或 launchd 验收。
 
-安装模型已交付于[原型说明](../prototypes/helper-install/README.md)，主会话复跑16/16通过，覆盖链接、替换、篡改、权限/owner等拒绝。setuid位采用fstat元数据模拟，不声称验证真实setuid文件。生产选择固定离线pkg/系统Installer授权入口，但未签名pkg批准字节与实际消费绑定、root/ACL及真实事务尚未证明；安全方案未作为可直接放行生产安装的完整证明。
+已归档的安装模型由主会话复跑，16/16 通过，覆盖链接、替换、篡改、权限和 owner 的拒绝。setuid 位采用 fstat 元数据模拟。生产选择固定离线 pkg 和系统 Installer 授权入口。该原型的证据不覆盖未签名 pkg 批准字节与实际消费的绑定、root、ACL 或真实事务。归档索引见[验收摘要](../evidence/README.md)。
 
 
 2026-11-04：按维护者要求归并至 [04](04-macos-privileged-adapter.md)；本票历史证据不改写成新的通过结论。

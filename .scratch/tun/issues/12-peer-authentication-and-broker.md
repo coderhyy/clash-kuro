@@ -25,7 +25,7 @@ Owner: [04 主票](04-macos-privileged-adapter.md) 的负责 agent；主会话�
 
 ## Comments
 
-2026-11-04：主会话完成[普通用户 C 原型](../prototypes/peer-identity/README.md)：LOCAL_PEERTOKEN/audit-token 动态身份检查可接受固定 ad-hoc 可执行文件、拒绝同 UID 的不同 ad-hoc 可执行文件。两分支通过、编译警告视为错误；无管理员权限或服务安装。此结果不证明 Electron 完整资源/注入边界或生产认证已安全，剩余验收保留。
+2026-11-04：主会话完成普通用户 C 原型。LOCAL_PEERTOKEN/audit-token 动态身份检查接受固定 ad-hoc 可执行文件，并拒绝同 UID 的其他 ad-hoc 可执行文件。两分支均以编译警告为错误的配置通过，未使用管理员权限或安装服务。Electron 完整资源、注入边界和生产认证需要单独验证。归档索引见[验收摘要](../evidence/README.md)。
 
 
 2026-11-04：按维护者要求归并至 [04](04-macos-privileged-adapter.md)；本票历史证据不改写成新的通过结论。

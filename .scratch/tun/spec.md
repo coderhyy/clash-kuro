@@ -4,7 +4,12 @@ Status: ready-for-agent（产品边界已批准；安全实现与真实验收未
 
 2026-11-03 建立草案，2026-11-04 记录维护者批准的首版产品行为；已接受的产品与生命周期边界以 [ADR-0014](../../docs/adr/0014-macos-tun-lifecycle.md) 为准。安装路线以 [ADR-0015](../../docs/adr/0015-macos-traditional-privileged-helper.md) 为准。任务入口见 `issues/`；正常重开策略见 [ADR-0016](../../docs/adr/0016-macos-tun-manual-start.md)，双栈固定模板见 [ADR-0017](../../docs/adr/0017-macos-tun-dual-stack.md)；LAN/DNS/DIRECT 与无 kill switch 边界见 [ADR-0018](../../docs/adr/0018-macos-tun-network-boundaries.md)，具体参数可技术选定并验证，人工系统操作须等维护者明确说“开始”。
 
-## 当前验收范围（2026-11-24）
+## 当前生产边界与验收范围（2026-11-30）
+
+- [ADR-0018](../../docs/adr/0018-macos-tun-network-boundaries.md#2026-11-30-修订) 收敛运行和停止核验到本会话准确 Core、utun 与自有 DNS。无关路由、接口和系统 DNS 变化不会作为拒绝理由。固定 Core 仍管理路由，helper 只恢复账本证明属于本会话的 DNS。
+- 冷启动只读取证已通过，旧超时排查关闭。单测、隔离安装和恢复回归及 macOS／Windows CI 通过后，在同一批准窗口验收正常启停、A 原 owner 断开、B helper 异常恢复，以及 B 通过后接续的 C 升级和卸载。公网 IPv6 见[后续验收](issues/13-public-ipv6-acceptance.md)，不阻塞 PR #3。
+
+## 已验收的冻结候选（2026-11-24）
 
 - [ADR-0017](../../docs/adr/0017-macos-tun-dual-stack.md#2026-11-24使用拆分的-ipv4-接管前缀) 记录当前固定计划。`641e9c1` 候选的实机结果确认固定 IPv4 DIRECT 请求经本会话 TUN 转发。`a35dd19` 候选的独立实机运行确认第一次正常停止即可回收准确 Core、清退 utun，恢复路由与 DNS，读回持久停止证明并通过独立卸载预检及精确卸载。两次运行分别验证流量与停止。
 - 停止核验只有在已校验的原会话账本、准确 utun 缺席及物理默认出口同时匹配时，才将固定内部 DNS 地址的特定 scoped host clone 识别为物理出口派生项。同一规则用于账本退役读回。此例外不授权删除，也不适用于无会话账本的独立卸载预检。本次实机的独立停后快照未见该克隆，无法确认较早的停止读回是否进入该分支；精确分支由隔离回归覆盖。
@@ -14,7 +19,7 @@ Status: ready-for-agent（产品边界已批准；安全实现与真实验收未
 
 740保留安装已完成受限恢复、format3持久证明及固定socket／原安装／receipt精确清理，本次授权结束。v2恢复保留安装／owner／writer退出绑定、原utun及固定地址池缺席、DNS连续读回和持久证明；外部路由差异仅报告，不取得修改权。正在准备新的可安装候选与固定IPv4目标对照，运行期基线门已按下述有限本地变化窄化实现并集成，完整验证与真实窗口仍待完成；IPv4 ENETUNREACH尚未定因。当前未获新网络实验授权。具体阻塞见[08](issues/08-tun-integration-acceptance.md)。
 
-2026-11-11 运行期核验：CONT 前完整基线不变；held Core／utun 与固定五条路由精确观察后，仅允许有原／当前独立接口证据的本机 IPv4 地址轮换、IPv4 link-local 和 IPv6 link-local／固定 scoped multicast 增删。保留精确接口形状／flags、原 default／gateway／physical index、LAN／已准入端点／scoped DNS 路径及 DNS 所有权；不能凭 /32 或 HOST 推定本地归属，不能容忍覆盖已准入 literal／系统 DNS 的变化。未知仍停止，未完成对照记 inconclusive；不增加写入／删除权。旧源码 RED、新25 coordinator＋2实际无害 child service 链和既有回归 GREEN，严格生产编译通过；尚未由此证明实机兼容或 IPv4 转发成功。见 [ADR-0018](../../docs/adr/0018-macos-tun-network-boundaries.md) 与[脱敏记录](evidence/core-auto-route-global-20261106/RESULT.md)。
+2026-11-11 运行期核验：CONT 前完整基线不变；held Core／utun 与固定五条路由精确观察后，仅允许有原／当前独立接口证据的本机 IPv4 地址轮换、IPv4 link-local 和 IPv6 link-local／固定 scoped multicast 增删。保留精确接口形状／flags、原 default／gateway／physical index、LAN／已准入端点／scoped DNS 路径及 DNS 所有权；不能凭 /32 或 HOST 推定本地归属，不能容忍覆盖已准入 literal／系统 DNS 的变化。未知仍停止，未完成对照记 inconclusive；不增加写入／删除权。旧源码 RED、新25 coordinator＋2实际无害 child service 链和既有回归 GREEN，严格生产编译通过；尚未由此证明实机兼容或 IPv4 转发成功。见 [ADR-0018](../../docs/adr/0018-macos-tun-network-boundaries.md) 与脱敏记录（已归档）。
 
 以下为历史实现和授权记录，不代表当前仍可重试。
 
@@ -39,7 +44,7 @@ Status: ready-for-agent（产品边界已批准；安全实现与真实验收未
 
 实际安装App鉴权恢复ready、固定root Core创建双族utun、失败后准确SIGTERM/exit0与持久停止证明、原生卸载/receipt清理已有现场记录。尚未通过完整TUN就绪、流量接管或正常on→off，不能把MATCH,DIRECT和本地双族地址扩大为代理节点或外网IPv6通过。
 
-IPv4-only宿主仍建立固定双族utun：固定Core受控环境设置其支持的SKIP_SYSTEM_IPV6_CHECK=true，随后真实接口双族地址门禁保持。地址配置的内核多播伴生路由只可按held接口、精确scope/prefix/flags、实时独立地址核对识别，不凭形状增加清理权。[11902现场](evidence/7c351-route-rejection-20261106/11902-real-result.md)、[源码与边界](evidence/utun-multicast-20261106/RESULT.md)。下方早期“未启动/门禁关闭”记录保留其研究时点，不代表当前入口始终拒绝。
+IPv4-only宿主仍建立固定双族utun：固定Core受控环境设置其支持的SKIP_SYSTEM_IPV6_CHECK=true，随后真实接口双族地址门禁保持。地址配置的内核多播伴生路由只可按held接口、精确scope/prefix/flags、实时独立地址核对识别，不凭形状增加清理权。11902现场（已归档）、源码与边界（已归档）。下方早期“未启动/门禁关闭”记录保留其研究时点，不代表当前入口始终拒绝。
 
 ### 内部 DNS 路径准备（2026-11-06 实机失败后的技术修正，集成中）
 
@@ -102,7 +107,7 @@ IPv4-only宿主仍建立固定双族utun：固定Core受控环境设置其支持
 3. 启动前持久化基线、有限预计计划及安装/Core/会话绑定；Core启动后验证准确held utun与实际路由、内部双族DNS，随后才激活现有helper DNS。新路由记录是Core创建的观测证据，不冒充手工PROTO2/applied删除授权。旧 routes-v1 账本仅在严格证明记录条目缺席后退役，不保留旧 writer；未知或第三方条目不删除。
 4. 停止准确Core后，独立核验接口、计划路由缺席和DNS/基线恢复再签发停止证明。必须适配当前网络协调器及fresh恢复逻辑，不能只把auto-route布尔值翻转。离线覆盖部分创建、冲突、读回不符与旧账本；实机验证正常启停、LAN/scoped DNS、失败恢复及后续另批异常窗口。
 
-**现有手工路径不只剩一个已收敛问题。** e2addf7现场完整写出188字节后，首先读到64字节RTM_NEWMADDR通知；代码在分类前按rt_msghdr长度拒绝，因此未读到匹配ACK，不能把syscall errno0当作内核ACK成功。回滚前目标IPv6 host路由存在。通知分类最小补丁已完成同测试旧源码RED/新源码GREEN并独审，但未安装/重试。另有实际flags0x4c05相对期望0x4805多RTF_LLINFO，将被后续精确读回拒绝；未放宽该门。内部双族DNS、完整on、流量接管、LAN/split DNS及网络异常恢复仍缺实证。[现场证据](evidence/route-ack-diagnostic-20261106/candidate-e2addf7/REAL-WINDOW.md)。因此不建议继续把自写PF_ROUTE当首版关键路径。
+**现有手工路径不只剩一个已收敛问题。** e2addf7现场完整写出188字节后，首先读到64字节RTM_NEWMADDR通知；代码在分类前按rt_msghdr长度拒绝，因此未读到匹配ACK，不能把syscall errno0当作内核ACK成功。回滚前目标IPv6 host路由存在。通知分类最小补丁已完成同测试旧源码RED/新源码GREEN并独审，但未安装/重试。另有实际flags0x4c05相对期望0x4805多RTF_LLINFO，将被后续精确读回拒绝；未放宽该门。内部双族DNS、完整on、流量接管、LAN/split DNS及网络异常恢复仍缺实证。现场证据（已归档）。因此不建议继续把自写PF_ROUTE当首版关键路径。
 
 维护者已恢复同范围正常启停持续授权；须先完成组合回归、独审、必要 CI 和新候选冻结，再确认上一轮已清理及现场基线匹配。上一轮 job/安装/socket/receipt 已准确清理。本轮尚无 auto-route 实机成功证据；异常注入、升级不在正常窗口内。
 

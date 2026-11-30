@@ -19,11 +19,7 @@ typedef BOOL (^KuroSessionHook)(NSString **error);
 typedef BOOL (^KuroSessionStopEvidenceCheckpoint)(NSDictionary *process,NSString **error);
 typedef NSDictionary *(^KuroSessionSupervisionSource)(NSString **error);
 static BOOL KuroSessionTemplate(NSString *value) {
-#ifdef KURO_CORE_EXPERIMENT
-  return [value isEqual:@"core-control-experiment-v1"];
-#else
   return [value isEqual:@"macos-dual-stack-v1"];
-#endif
 }
 typedef BOOL (^KuroSessionResumeGate)(KuroSessionHook resume, NSString **error);
 typedef int (*KuroRestartReader)(int,int,uint64_t,void *,int);
@@ -155,11 +151,6 @@ static BOOL KuroCaptureWriters(int output,int errors,NSString **error) {
   }
   return YES;
 }
-#ifdef KURO_CORE_EXPERIMENT
-typedef NS_ENUM(NSUInteger,KuroExperimentStopTrigger) {
-  KuroExperimentStopNone,KuroExperimentStopUnexpected,KuroExperimentStopOwnerRequest,KuroExperimentStopOwnerEOF
-};
-#endif
 @interface KuroOwnedSession : NSObject {
   pid_t _child;
   pthread_t _thread;
@@ -186,10 +177,6 @@ typedef NS_ENUM(NSUInteger,KuroExperimentStopTrigger) {
   NSMutableDictionary *_lifecycleTiming;
   NSDictionary *_firstCleanupFailure;
   int _stdoutDescriptor,_stderrDescriptor;
-#ifdef KURO_CORE_EXPERIMENT
-  KuroExperimentStopTrigger _experimentStopTrigger;
-  BOOL _experimentStopAcknowledged;
-#endif
 }
 @property(nonatomic, readonly) pid_t child;
 @property(nonatomic, readonly) NSString *identifier;
@@ -202,12 +189,6 @@ typedef NS_ENUM(NSUInteger,KuroExperimentStopTrigger) {
 @property(nonatomic, copy) KuroRestartWorkCleanup recoveredNetwork;
 - (NSDictionary *)preparedNetworkBinding:(NSString **)error;
 - (BOOL)setOutputStdout:(int)output stderr:(int)errors error:(NSString **)error;
-#ifdef KURO_CORE_EXPERIMENT
-@property(nonatomic, readonly) KuroExperimentStopTrigger experimentStopTrigger;
-@property(nonatomic, readonly) BOOL experimentStopAcknowledged;
-@property(nonatomic) int experimentStdoutDescriptor;
-@property(nonatomic) int experimentStderrDescriptor;
-#endif
 #ifdef KURO_TESTING
 @property(nonatomic) KuroRestartReader fixtureRestartReader;
 @property(nonatomic) KuroRestartGroupReader fixtureRestartGroupReader;
@@ -245,14 +226,6 @@ typedef NS_ENUM(NSUInteger,KuroExperimentStopTrigger) {
 }
 - (pid_t)child { return _child; }
 - (NSString *)identifier { return _identifier; }
-#ifdef KURO_CORE_EXPERIMENT
-- (KuroExperimentStopTrigger)experimentStopTrigger {return _experimentStopTrigger;}
-- (BOOL)experimentStopAcknowledged {return _experimentStopAcknowledged;}
-- (int)experimentStdoutDescriptor {return _stdoutDescriptor;}
-- (void)setExperimentStdoutDescriptor:(int)value {_stdoutDescriptor=value;}
-- (int)experimentStderrDescriptor {return _stderrDescriptor;}
-- (void)setExperimentStderrDescriptor:(int)value {_stderrDescriptor=value;}
-#endif
 - (NSDictionary *)preparedNetworkBinding:(NSString **)error {
   NSDictionary *record=_heldOwnerBytes?[NSJSONSerialization JSONObjectWithData:_heldOwnerBytes options:0 error:NULL]:nil;
   if(!_journaled || _child<=0 || !KuroRestartRecord(record,error) || ![record[@"session"]isEqual:_identifier] || [record[@"pid"]intValue]!=_child || !record[@"launch"]) {
@@ -293,7 +266,7 @@ typedef NS_ENUM(NSUInteger,KuroExperimentStopTrigger) {
 }
 - (BOOL)directoryProtected:(NSString **)error {
   NSString *anchor = @"";
-#if defined(KURO_TESTING) || defined(KURO_CORE_EXPERIMENT)
+#ifdef KURO_TESTING
   anchor = _directory;
 #endif
   return SafeChain(anchor, _directory, _owner, YES, error);
@@ -458,16 +431,13 @@ typedef NS_ENUM(NSUInteger,KuroExperimentStopTrigger) {
 - (BOOL)spawnExecutable:(NSString *)executable arguments:(NSArray<NSString *> *)arguments workingDirectory:(NSString *)workingDirectory beforeResume:(KuroSessionHook)prepare afterReap:(KuroSessionHook)cleanup resumeGate:(KuroSessionResumeGate)resumeGate error:(NSString **)error {
   if (![self onThread:error]) return NO;
   BOOL captureRequired=workingDirectory!=nil;
-#ifdef KURO_CORE_EXPERIMENT
-  captureRequired=YES;
-#endif
   if(captureRequired && !KuroCaptureWriters(_stdoutDescriptor,_stderrDescriptor,error))return NO;
   if (_child || _journaled || _unknown || !prepare || !cleanup) return Fail(error, @"session is not clean or lifecycle hooks are absent");
   // No resume from a persisted PID: only this process's unreaped direct child is owned.
   NSString *journal = [_directory stringByAppendingPathComponent:@"owner.json"];
   if (![self directoryProtected:error] || !self.off || Exists(journal)) return Fail(error, @"protected clean owner directory is required");
   NSString *launchAnchor = @"";
-#if defined(KURO_TESTING) || defined(KURO_CORE_EXPERIMENT)
+#ifdef KURO_TESTING
   launchAnchor = _directory;
 #endif
   NSData *bytes = ReadProtected(launchAnchor, executable, _owner, error);
@@ -480,7 +450,7 @@ typedef NS_ENUM(NSUInteger,KuroExperimentStopTrigger) {
     supervision=_initialSupervision;
     if(!KuroSupervisionEvidence(supervision) || !workingDirectory || getpgrp()!=getpid())return Fail(error,@"fixed launchd supervision could not be established before spawn");
   }
-#if !defined(KURO_TESTING) && !defined(KURO_CORE_EXPERIMENT)
+#ifndef KURO_TESTING
   else return Fail(error,@"production Core requires fixed launchd supervision provenance");
 #endif
   _identifier = NSUUID.UUID.UUIDString;
@@ -672,9 +642,6 @@ typedef NS_ENUM(NSUInteger,KuroExperimentStopTrigger) {
     NSString *ignored = nil; [self stop:&ignored];
     return Fail(error, @"invalid authenticated session lease; owned child stop attempted");
   }
-#ifdef KURO_CORE_EXPERIMENT
-  _experimentStopTrigger=KuroExperimentStopUnexpected;_experimentStopAcknowledged=NO;
-#endif
   uint64_t deadline = KuroMonotonicMilliseconds() + lease, sequence = 1;
   NSMutableData *buffer = [NSMutableData data]; NSString *reason = @"session closed";BOOL unexpected=YES;
   for (;;) {
@@ -691,9 +658,6 @@ typedef NS_ENUM(NSUInteger,KuroExperimentStopTrigger) {
     if (count < 0 && (errno == EAGAIN || errno == EINTR)) continue;
     if (count <= 0) {
       if(count==0)unexpected=NO;
-#ifdef KURO_CORE_EXPERIMENT
-      if(count==0)_experimentStopTrigger=KuroExperimentStopOwnerEOF;
-#endif
       break;
     }
     [buffer appendBytes:bytes length:(NSUInteger)count];
@@ -710,20 +674,13 @@ typedef NS_ENUM(NSUInteger,KuroExperimentStopTrigger) {
     NSUInteger consumed = (NSUInteger)(newline - start) + 1;
     if (consumed != buffer.length || sequence == 9007199254740991ULL) { reason = @"pipelined session frame refused"; break; }
     if ([message[@"operation"] isEqual:@"stop"]) {
-#ifdef KURO_CORE_EXPERIMENT
-      _experimentStopTrigger=KuroExperimentStopOwnerRequest;
-#endif
       _stopContext=@{@"reason":@"authenticated owner requested stop",@"unexpected":@NO};
       BOOL stopped = [self stop:error] && self.off;
       // Publish proven off before the client can receive its stop acknowledgement.
       if (stopped && stopCheckpoint && !stopCheckpoint(error)) stopped=NO;
       NSDictionary *reply = stopped ? @{@"version":@2,@"ok":@YES,@"sequence":@(sequence),@"status":@{@"availability":@"ready",@"state":@"off"}} : @{@"version":@2,@"ok":@NO,@"error":(error && *error) ? *error : @"cleanup is not proven"};
       NSMutableData *encoded = [JSONData(reply) mutableCopy]; [encoded appendBytes:"\n" length:1];
-#ifdef KURO_CORE_EXPERIMENT
-      _experimentStopAcknowledged=send(socket,encoded.bytes,encoded.length,MSG_NOSIGNAL|MSG_DONTWAIT)==(ssize_t)encoded.length && stopped;
-#else
       (void)send(socket, encoded.bytes, encoded.length, MSG_NOSIGNAL | MSG_DONTWAIT);
-#endif
       return stopped;
     }
     [buffer setLength:0]; sequence++; deadline = KuroMonotonicMilliseconds() + lease;
