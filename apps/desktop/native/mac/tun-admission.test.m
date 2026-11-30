@@ -100,6 +100,7 @@ static int AdmissionChainMain(NSString *mode) {
   };
   hooks.physicalInterface=^NSString *{return network.runtimeInterfaceName;};hooks.readinessHosts=^NSDictionary *{return KuroProductionRuntimeFields()[@"hosts"];};
   hooks.prepareNetwork=^BOOL(NSString *session,NSDictionary *binding,NSString **failure){BOOL ok=[network prepareSession:session binding:binding error:failure];if(ok)networkPrepares++;return ok;};
+  hooks.ownedUtunEvidence=^NSDictionary *(NSString **failure){return [network ownedUtunEvidence:failure];};
   hooks.ready=^BOOL(pid_t child,NSString *session,NSString **failure){
     interfaces=ProductionInterfaces(YES);NSMutableArray *coreRoutes=[ProductionCoreRoutes(RouteFixtureInterface())mutableCopy];
     if([mode isEqual:@"start-failed"])[coreRoutes removeObjectAtIndex:0]; // Core partial startup, not a helper route write.
@@ -107,7 +108,11 @@ static int AdmissionChainMain(NSString *mode) {
     if(ok){NSDictionary *journal=ReadJSON(state,[state stringByAppendingPathComponent:KuroRouteJournal],geteuid(),failure);CHECK([journal[@"phase"]isEqual:@"observed"]&&[journal[@"session"]isEqual:session]);observedRouteCount=[journal[@"routes"]count];}
     return ok;
   };
-  hooks.applyNetwork=^BOOL(pid_t child,NSString *session,NSString **failure){BOOL ok=[network applyChild:child session:session error:failure];if(ok)@synchronized(stats){applications++;}return ok;};
+  hooks.applyNetwork=^BOOL(pid_t child,NSString *session,NSString **failure){
+    NSDictionary *record=ReadJSON(state,[state stringByAppendingPathComponent:@"owner.json"],geteuid(),failure);
+    CHECK([record[@"utun"]isEqual:(@{@"interfaceName":@"utun7",@"interfaceIndex":@7})]);
+    BOOL ok=[network applyChild:child session:session error:failure];if(ok)@synchronized(stats){applications++;}return ok;
+  };
   hooks.verifyNetwork=^BOOL(NSString *session,NSString **failure){return [network confirmSession:session error:failure];};
   hooks.recoverNetwork=^BOOL(NSString *session,NSString **failure){owner=KuroRouteOwnerExitedInterfaceGone;interfaces=ProductionInterfaces(NO);NSIndexSet *own=[routes.entries indexesOfObjectsPassingTest:^BOOL(NSDictionary *entry,NSUInteger index,BOOL *stop){(void)index;(void)stop;return [entry[@"interfaceName"]isEqual:@"utun7"];}];[routes.entries removeObjectsAtIndexes:own];return [network recoverSession:session error:failure];};
   hooks.recoverResidualNetwork=^BOOL(NSString **failure){@synchronized(stats){recoveries++;}KuroProductionNetwork *fresh=[[KuroProductionNetwork alloc]initWithDirectory:state owner:geteuid() routes:routes dns:dns environment:RecoveryFixtureEnvironment()];return [fresh recoverSession:nil error:failure];};

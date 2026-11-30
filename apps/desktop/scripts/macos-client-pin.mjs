@@ -8,6 +8,7 @@ import { sha256 } from './fetch-core.mjs'
 const require = createRequire(import.meta.url)
 const { verifyMacosApp } = require('./verify-macos-app.cjs')
 export const protectedClientBundle = 'Library/Application Support/Clash Kuro/Client/Clash Kuro.app'
+export const authEndpoint = '/Library/PrivilegedHelperTools/dev.kuro.tun-run/auth.sock'
 
 export async function inspectClientTree(bundle) {
   const root = resolve(bundle)

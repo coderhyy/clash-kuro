@@ -113,12 +113,27 @@ static BOOL KuroSupervisionEvidence(id value) {
     [value[@"policy"]isEqual:@"fixed-mihomo-launchd-v1"] && Match(value[@"helperSHA256"],@"\\A[0-9a-f]{64}\\z") &&
     KuroNumber(value[@"startSeconds"],1,9007199254740991ULL) && KuroNumber(value[@"startMicros"],0,999999);
 }
+static BOOL KuroUtunBaseline(id baseline) {
+  if(![baseline isKindOfClass:NSDictionary.class] || [baseline count]>2048)return NO;
+  NSMutableSet *indices=[NSMutableSet set];
+  for(NSString *name in baseline) {
+    NSNumber *index=baseline[name];
+    if(!Match(name,@"\\Autun(?:0|[1-9][0-9]{0,8})\\z") || !KuroNumber(index,1,UINT16_MAX) || [indices containsObject:index])return NO;
+    [indices addObject:index];
+  }
+  return YES;
+}
+static BOOL KuroOwnerUtunEvidence(id value) {
+  if(Keys(value,@[@"baselineUtuns"]))return KuroUtunBaseline(value[@"baselineUtuns"]);
+  return Keys(value,@[@"interfaceName",@"interfaceIndex"]) && Match(value[@"interfaceName"],@"\\Autun(?:0|[1-9][0-9]{0,8})\\z") && KuroNumber(value[@"interfaceIndex"],1,UINT16_MAX);
+}
 static BOOL KuroRestartRecord(NSDictionary *record,NSString **error) {
   NSArray *base=@[@"format",@"session",@"pid",@"parent",@"startSeconds",@"startMicros",@"executableSHA256",@"phase",@"processGroup"];
-  if(!KuroMapping(record,base,@[@"launch",@"work",@"supervision"]) || !KuroNumber(record[@"format"],1,2) || !KuroNumber(record[@"pid"],1,INT_MAX) || !KuroNumber(record[@"parent"],1,INT_MAX) ||
+  if(!KuroMapping(record,base,@[@"launch",@"work",@"supervision",@"utun"]) || !KuroNumber(record[@"format"],1,2) || !KuroNumber(record[@"pid"],1,INT_MAX) || !KuroNumber(record[@"parent"],1,INT_MAX) ||
     !KuroNumber(record[@"startSeconds"],1,9007199254740991ULL) || !KuroNumber(record[@"startMicros"],0,999999) || !KuroNumber(record[@"processGroup"],1,INT_MAX) ||
     !Match(record[@"executableSHA256"],@"\\A[0-9a-f]{64}\\z") || ![record[@"phase"]isEqual:@"prepared"] || ![record[@"session"]isKindOfClass:NSString.class])return Fail(error,@"invalid closed old Core owner receipt");
   NSUUID *session=[[NSUUID alloc]initWithUUIDString:record[@"session"]]; if(!session || ![session.UUIDString isEqual:record[@"session"]])return Fail(error,@"invalid old Core owner session");
+  if(record[@"utun"] && (![record[@"format"]isEqual:@2] || !KuroOwnerUtunEvidence(record[@"utun"])))return Fail(error,@"invalid old Core utun evidence");
   if(record[@"supervision"] && (!KuroSupervisionEvidence(record[@"supervision"]) || !KuroNumber(record[@"format"],2,2) ||
      ![record[@"parent"]isEqual:record[@"processGroup"]] || [record[@"pid"]isEqual:record[@"parent"]]))return Fail(error,@"invalid closed helper supervision provenance");
   NSDictionary *launch=record[@"launch"];
@@ -199,6 +214,7 @@ static BOOL KuroCaptureWriters(int output,int errors,NSString **error) {
 #endif
 - (BOOL)prepareWorkCache:(NSString **)error;
 - (BOOL)recordWorkSocket:(NSDictionary *)identity error:(NSString **)error;
+- (BOOL)recordUtunEvidence:(NSDictionary *)evidence error:(NSString **)error;
 - (BOOL)recordReapedWorkCache:(NSDictionary *)identity error:(NSString **)error;
 - (BOOL)recoverExitedOwnerWithNetwork:(KuroSessionHook)network workCleanup:(KuroRestartWorkCleanup)workCleanup error:(NSString **)error;
 - (BOOL)recoverExitedOwnerWithNetwork:(KuroSessionHook)network writerValidator:(KuroRestartWriterValidator)validator workCleanup:(KuroRestartWorkCleanup)workCleanup error:(NSString **)error;
@@ -321,6 +337,24 @@ static BOOL KuroCaptureWriters(int output,int errors,NSString **error) {
   id previous=record[@"work"][@"socket"];
   if(previous!=NSNull.null)return ([previous isEqual:identity] && [self syncDirectory:error]) || Fail(error,@"private socket differs from durable owner checkpoint or directory sync failed");
   NSMutableDictionary *updated=[record mutableCopy],*work=[record[@"work"]mutableCopy]; work[@"socket"]=[identity copy]; updated[@"work"]=work;
+  return [self publishOwner:updated replacing:bytes error:error];
+}
+- (BOOL)recordUtunEvidence:(NSDictionary *)evidence error:(NSString **)error {
+  if(![self onThread:error] || !_child || !_journaled || _unknown || !KuroOwnerUtunEvidence(evidence))
+    return Fail(error,@"held Core and closed utun evidence required");
+  NSString *path=[_directory stringByAppendingPathComponent:@"owner.json"];
+  NSData *bytes=ReadProtected(_directory,path,_owner,error);
+  NSDictionary *record=bytes?KuroDecodeJSON(bytes,MessageLimit,error):nil;
+  if(![bytes isEqual:_heldOwnerBytes] || !KuroRestartRecord(record,error) || ![record[@"format"]isEqual:@2] ||
+    ![record[@"session"]isEqual:_identifier] || ![record[@"pid"]isEqual:@(_child)])
+    return Fail(error,@"utun checkpoint has no matching held owner");
+  NSDictionary *previous=record[@"utun"],*baseline=previous[@"baselineUtuns"];
+  if([previous isEqual:evidence])return [self syncDirectory:error];
+  if(evidence[@"baselineUtuns"] ? previous!=nil :
+    (!baseline || baseline[evidence[@"interfaceName"]] || [[baseline allValues]containsObject:evidence[@"interfaceIndex"]]))
+    return Fail(error,@"utun checkpoint must bind a new interface against its durable pre-resume evidence");
+  NSMutableDictionary *updated=[record mutableCopy];
+  updated[@"utun"]=evidence;
   return [self publishOwner:updated replacing:bytes error:error];
 }
 - (BOOL)recordReapedWorkCache:(NSDictionary *)identity error:(NSString **)error {

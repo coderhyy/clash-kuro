@@ -1,4 +1,3 @@
-import { authEndpoint } from './prepare-electron-auth-negatives.mjs'
 // Offline installer package. Never invokes Installer, launchctl, App or helper.
 // Usage: node scripts/package-macos-helper.mjs [darwin-arm64|darwin-x64]
 import { execFileSync } from 'node:child_process'
@@ -8,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { sha256, verify } from './fetch-core.mjs'
-import { assertMacosCandidateMode, macosCandidateMetadata, macosClientPin, protectedClientBundle, clientInventory } from './macos-client-pin.mjs'
+import { assertMacosCandidateMode, authEndpoint, macosCandidateMetadata, macosClientPin, protectedClientBundle, clientInventory } from './macos-client-pin.mjs'
 
 const desktopRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const label = 'dev.kuro.tun'

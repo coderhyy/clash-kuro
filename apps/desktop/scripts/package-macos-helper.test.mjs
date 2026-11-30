@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os'
 import { afterEach, expect, test, vi } from 'vitest'
 import { sha256 } from './fetch-core.mjs'
 import { stageMacosHelperPackage } from './package-macos-helper.mjs'
-import { authEndpoint, externalNodeClient } from './prepare-electron-auth-negatives.mjs'
-import { macosClientPin, macosCandidateMetadata, clientInventory } from './macos-client-pin.mjs'
+import { externalNodeClient } from './test/prepare-electron-auth-negatives.mjs'
+import { authEndpoint, macosClientPin, macosCandidateMetadata, clientInventory } from './macos-client-pin.mjs'
 
 // Offline layout fixtures inject only the separately tested App-seal inspection.
 // Inventory generation and candidate/native build admission remain the real code.

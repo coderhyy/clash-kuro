@@ -141,6 +141,7 @@ typedef BOOL (^KuroServiceStopped)(NSDictionary *sessionEvidence, NSString **err
 @property(nonatomic, copy) KuroSessionHook beforeStart;
 @property(nonatomic, copy) KuroSessionHook beforeResume;
 @property(nonatomic, copy) BOOL (^prepareNetwork)(NSString *session,NSDictionary *binding,NSString **error);
+@property(nonatomic, copy) NSDictionary *(^ownedUtunEvidence)(NSString **error);
 @property(nonatomic, copy) KuroServiceStopped confirmStopped;
 @property(nonatomic, copy) KuroServiceProcessHook ready;
 @property(nonatomic, copy) KuroServiceProcessHook applyNetwork;
@@ -512,12 +513,14 @@ static BOOL KuroServiceReply(int peer, NSDictionary *value) {
   @try {
     if((_session && _session.child>0) || (_session && Exists([_directory stringByAppendingPathComponent:@"owner.json"])))return Fail(error,@"in-memory Core owner requires its original stop/reconcile; no PID adoption");
     if(!SafeChain([self anchor],_directory,_owner,YES,error) || !_hooks.recoverResidualNetwork)return NO;
-    // A route intent can precede Core writes; retire it only behind the existing writer-exit proof.
-    BOOL ownedRoutes=Exists([_directory stringByAppendingPathComponent:@"owner.json"]) && Exists([_directory stringByAppendingPathComponent:@"network.json"]);
-    if(ownedRoutes&&!_hooks.recoverOwnedNetwork)return Fail(error,@"recorded routes require writer-proven network recovery");
+    // With an owner, prove writer exit before recovering that session's DNS or
+    // route intent. An ownerless bootstrap checks for unclaimed residue.
+    BOOL hasOwner=Exists([_directory stringByAppendingPathComponent:@"owner.json"]);
+    BOOL scoped=hasOwner && _hooks.recoverOwnedNetwork;
+    if(hasOwner && !scoped && Exists([_directory stringByAppendingPathComponent:@"network.json"]))return Fail(error,@"recorded routes require writer-proven network recovery");
     NSString *networkFailure=nil;
-    if(!ownedRoutes&&!_hooks.recoverResidualNetwork(&networkFailure))return Fail(error,networkFailure?:@"residual network recovery not confirmed");
-    if(!Exists([_directory stringByAppendingPathComponent:@"owner.json"]) && ![self replayStoppedEvidenceForOwner:nil error:error])return NO;
+    if(!scoped&&!_hooks.recoverResidualNetwork(&networkFailure))return Fail(error,networkFailure?:@"residual network recovery not confirmed");
+    if(!hasOwner && ![self replayStoppedEvidenceForOwner:nil error:error])return NO;
     KuroOwnedSession *observed=[[KuroOwnedSession alloc] initWithDirectory:_directory owner:_owner];
     observed.recoveredNetwork=_hooks.recoverOwnedNetwork;
 #ifdef KURO_TESTING
@@ -845,6 +848,10 @@ static BOOL KuroServiceReply(int peer, NSDictionary *value) {
         if(!strong->_hooks.beforeResume(problem)) {if(problem&&*problem)strong->_primaryFailure=*problem;return NO;}
         NSDictionary *binding=[strong->_session preparedNetworkBinding:problem];
         if(!binding || !strong->_hooks.prepareNetwork(strong->_session.identifier,binding,problem)) {if(problem&&*problem)strong->_primaryFailure=*problem;return NO;}
+        if(strong->_hooks.ownedUtunEvidence && ![strong->_session recordUtunEvidence:strong->_hooks.ownedUtunEvidence(problem) error:problem]) {
+          if(problem&&*problem)strong->_primaryFailure=*problem;
+          return NO;
+        }
         BOOL resumed=resume(problem);if(!resumed&&problem&&*problem)strong->_primaryFailure=*problem;return resumed;
       }
     } error:&spawnFailure];
@@ -861,7 +868,10 @@ static BOOL KuroServiceReply(int peer, NSDictionary *value) {
       struct timespec pause={.tv_nsec=10000000}; nanosleep(&pause,NULL);
     } while(KuroMonotonicMilliseconds()<deadline);
     if(!version) { failure=failure ?: @"private Core version readiness not proven"; return NO; }
-    stage=@"process and network readback"; if(![self startupAllowed:&failure] || !_hooks.ready(_session.child,_session.identifier,&failure) || !_hooks.applyNetwork(_session.child,_session.identifier,&failure) || ![self startupAllowed:&failure])return NO;
+    stage=@"process and network readback";
+    if(![self startupAllowed:&failure] || !_hooks.ready(_session.child,_session.identifier,&failure))return NO;
+    if(_hooks.ownedUtunEvidence && ![_session recordUtunEvidence:_hooks.ownedUtunEvidence(&failure) error:&failure])return NO;
+    if(!_hooks.applyNetwork(_session.child,_session.identifier,&failure) || ![self startupAllowed:&failure])return NO;
     [self snapshot:@"on" error:nil];
     if(!KuroServiceReply(peer,@{@"version":@2,@"ok":@YES,@"session":_session.identifier,@"leaseMilliseconds":@15000,@"sequence":@0,@"status":[self statusSnapshot]})) { failure=@"open acknowledgement failed"; return NO; }
     acknowledged=YES;stage=@"authenticated owner supervision";

@@ -7,8 +7,7 @@ import { lstat, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { macosClientPin } from './macos-client-pin.mjs'
-import { authEndpoint } from './prepare-electron-auth-negatives.mjs'
+import { authEndpoint, macosClientPin } from '../macos-client-pin.mjs'
 
 const installed = '/Library/Application Support/Clash Kuro/Client/Clash Kuro.app'
 const endpoint = authEndpoint

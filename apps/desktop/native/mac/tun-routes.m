@@ -18,58 +18,26 @@ static NSData *KuroRouteIP(id text, int family) {
   if (!inet_ntop(family == 4 ? AF_INET : AF_INET6, bytes, canonical, sizeof(canonical)) || ![text isEqual:@(canonical)]) return nil;
   return [NSData dataWithBytes:bytes length:family == 4 ? 4 : 16];
 }
-// Fixed pool only: a more-specific route covering either end remains an
-// unknown footprint even when it is not one of Core's fixed planned keys.
-static NSString *KuroRouteCorePoolOverlap(NSDictionary *route) {
+static NSArray<NSString *> *KuroFixedInternalAddresses(void) {
+  return @[@"198.18.0.1",@"198.18.0.2",@"fdfe:dcba:9876::1",@"fdfe:dcba:9876::2"];
+}
+static BOOL KuroFixedInternalAddress(id address) {
+  return address && [KuroFixedInternalAddresses() containsObject:address];
+}
+// A preexisting, more-specific route must not capture a fixed resolver address.
+static BOOL KuroRouteCorePoolOverlap(NSDictionary *route) {
   NSUInteger bits=[route[@"prefix"]unsignedIntegerValue];int family=[route[@"family"]intValue];
   NSData *network=KuroRouteIP([[route[@"destination"]componentsSeparatedByString:@"%"]firstObject],family);
-  if(!bits || !network || bits>network.length*8)return nil;
-  for(NSString *text in @[@"198.18.0.1",@"198.18.0.2",@"fdfe:dcba:9876::1",@"fdfe:dcba:9876::2"]) {
+  if(!bits || !network || bits>network.length*8)return NO;
+  for(NSString *text in KuroFixedInternalAddresses()) {
     NSData *address=KuroRouteIP(text,family);if(!address)continue;const unsigned char *a=address.bytes,*n=network.bytes;BOOL same=YES;
     for(NSUInteger bit=0;bit<bits;bit++)if((a[bit/8]&(0x80>>(bit%8)))!=(n[bit/8]&(0x80>>(bit%8)))){same=NO;break;}
-    if(same)return text;
+    if(same)return YES;
   }
-  return nil;
+  return NO;
 }
-// The rejection and evidence use the same snapshot; a later read may miss the row.
-static NSString *KuroRouteAbsenceEvidence(NSDictionary *route, NSDictionary *association, NSString *poolAddress) {
-  id recorded=association?@{@"name":association[@"interfaceName"],@"index":association[@"interfaceIndex"]}:(id)NSNull.null;
-  NSData *bytes=JSONData(@{@"route":route,@"poolAddress":poolAddress?:NSNull.null,@"recordedInterface":recorded,@"monotonicMs":@(KuroMonotonicMilliseconds())});
-  return bytes && bytes.length<=1024?[[NSString alloc]initWithData:bytes encoding:NSUTF8StringEncoding]:@"unavailable";
-}
-// Only the stopped held session's validated observation supplies this context.
-// Darwin's host clone is on the physical default, not an owned route to retire.
-static NSDictionary *KuroClonePhysicalDefault(NSArray *routes, NSDictionary *clone) {
-  NSDictionary *result=nil;
-  for(NSDictionary *route in routes) {
-    if(![route[@"family"]isEqual:@4] || ![route[@"prefix"]isEqual:@0])continue;
-    unsigned int flags=[route[@"flags"]unsignedIntValue];
-    BOOL sameInterface=[route[@"interfaceName"]isEqual:clone[@"interfaceName"]] && [route[@"interfaceIndex"]isEqual:clone[@"interfaceIndex"]];
-    if(flags&RTF_IFSCOPE) {
-      if(![route[@"interfaceName"]isEqual:clone[@"interfaceName"]] && ![route[@"interfaceIndex"]isEqual:clone[@"interfaceIndex"]])continue;
-    } else if(result)return nil;
-    const unsigned int required=RTF_UP|RTF_GATEWAY;
-    const unsigned int allowed=required|RTF_STATIC|RTF_PRCLONING|RTF_GLOBAL|RTF_IFREF|RTF_DONE|RTF_IFSCOPE;
-    if(!sameInterface || ![route[@"destination"]isEqual:@"0.0.0.0"] || ![route[@"gateway"]isEqual:clone[@"gateway"]] ||
-       (flags&required)!=required || (flags&~allowed))return nil;
-    if(!(flags&RTF_IFSCOPE)) {
-      NSMutableDictionary *stable=[route mutableCopy];stable[@"flags"]=@(flags&~(RTF_DONE|RTF_IFREF));result=stable;
-    }
-  }
-  return result;
-}
-static BOOL KuroPhysicalDNSHostClone(NSDictionary *route, NSArray *snapshot, NSDictionary *heldObservation) {
-  const unsigned int required=RTF_UP|RTF_GATEWAY|RTF_HOST|RTF_WASCLONED|RTF_IFSCOPE;
-  const unsigned int allowed=required|RTF_IFREF|RTF_GLOBAL; // Exact observed optional interface-reference and global tags.
-  unsigned int flags=[route[@"flags"]unsignedIntValue];
-  if(![heldObservation[@"format"]isEqual:@2] || ![heldObservation[@"phase"]isEqual:@"observed"] ||
-     ![route[@"family"]isEqual:@4] || ![route[@"destination"]isEqual:@"198.18.0.2"] || ![route[@"prefix"]isEqual:@32] ||
-     ![route[@"interfaceName"]isEqual:heldObservation[@"physicalInterface"]] || (flags&required)!=required || (flags&~allowed))return NO;
-  NSData *gateway=KuroRouteIP(route[@"gateway"],4);
-  const unsigned char *bytes=gateway.bytes;
-  if(!bytes || !bytes[0] || bytes[0]==127 || bytes[0]>=224)return NO;
-  NSDictionary *before=KuroClonePhysicalDefault(heldObservation[@"baselineRoutes"],route);
-  return before && [before isEqual:KuroClonePhysicalDefault(snapshot,route)];
+static BOOL KuroRouteUsesInterface(NSDictionary *route,NSDictionary *association) {
+  return [route[@"interfaceName"]isEqual:association[@"interfaceName"]] && [route[@"interfaceIndex"]isEqual:association[@"interfaceIndex"]];
 }
 static BOOL KuroLegacyRouteEntry(id entry) {
   if (!Keys(entry, @[@"family", @"destination", @"prefix", @"gateway", @"interfaceIndex", @"interfaceName"]) ||
@@ -336,13 +304,14 @@ typedef NS_ENUM(NSUInteger,KuroRouteObservationState) {
 }
 @property(nonatomic,readonly) BOOL routesOff;
 - (instancetype)initWithDirectory:(NSString *)directory owner:(uid_t)owner backend:(id<KuroRouteStore>)backend;
-- (BOOL)prepareForSession:(NSString *)session binding:(NSDictionary *)binding baselineRoutes:(NSArray *)baselineRoutes baselineDNS:(NSDictionary *)baselineDNS physicalInterface:(NSString *)physical error:(NSString **)error;
+- (BOOL)prepareForSession:(NSString *)session binding:(NSDictionary *)binding baselineRoutes:(NSArray *)baselineRoutes baselineDNS:(NSDictionary *)baselineDNS baselineUtuns:(NSDictionary *)utuns physicalInterface:(NSString *)physical error:(NSString **)error;
 - (KuroRouteObservationState)observeReadinessForSession:(NSString *)session interface:(KuroCoreInterface)association ownership:(KuroRouteOwnership)ownership error:(NSString **)error;
 - (BOOL)observeForSession:(NSString *)session interface:(KuroCoreInterface)association ownership:(KuroRouteOwnership)ownership error:(NSString **)error;
 - (BOOL)confirmObservedSession:(NSString *)session interface:(KuroCoreInterface)association ownership:(KuroRouteOwnership)ownership error:(NSString **)error;
 - (NSDictionary *)preparedRecord:(NSString **)error;
+- (NSDictionary *)retirementRecord:(NSString **)error;
 - (NSDictionary *)recordForInterface:(KuroCoreInterface)association bytes:(NSData **)bytes error:(NSString **)error;
-- (BOOL)recoverRecordedAbsenceForHeldObservation:(NSDictionary *)heldObservation error:(NSString **)error;
+- (BOOL)recoverRecordedAbsence:(NSDictionary *)expectedRecord verifyAbsence:(KuroSessionHook)verifyAbsence error:(NSString **)error;
 @end
 @implementation KuroOwnedRoutes
 - (instancetype)initWithDirectory:(NSString *)directory owner:(uid_t)owner backend:(id<KuroRouteStore>)backend {
@@ -387,7 +356,12 @@ typedef NS_ENUM(NSUInteger,KuroRouteObservationState) {
     NSMutableArray *seen=[NSMutableArray array];
     for(NSDictionary *target in routes){if(!KuroLegacyRouteEntry(target)||![target[@"interfaceIndex"]isEqual:@(association.interfaceIndex)]||![target[@"interfaceName"]isEqual:@(association.interfaceName)]){Fail(error,@"invalid legacy route association");return nil;}for(NSDictionary *prior in seen)if(KuroRouteKey(prior,target)){Fail(error,@"duplicate legacy route key");return nil;}[seen addObject:target];}
   } else {
-    if(!Keys(record,@[@"format",@"kind",@"session",@"binding",@"baselineRoutes",@"baselineDNS",@"physicalInterface",@"routes",@"phase",@"interface"]) || !KuroNumber(record[@"format"],2,2) || ![record[@"kind"]isEqual:@"core-auto-route-v1"] ||
+    NSMutableArray *keys=[@[@"format",@"kind",@"session",@"binding",@"baselineRoutes",@"baselineDNS",@"physicalInterface",@"routes",@"phase",@"interface"]mutableCopy];
+    if(record[@"baselineUtuns"]) {
+      if(!KuroUtunBaseline(record[@"baselineUtuns"])) { Fail(error,@"invalid pre-resume utun baseline"); return nil; }
+      [keys addObject:@"baselineUtuns"];
+    }
+    if(!Keys(record,keys) || !KuroNumber(record[@"format"],2,2) || ![record[@"kind"]isEqual:@"core-auto-route-v1"] ||
       !KuroRouteBinding(record[@"binding"]) || !KuroRouteBaseline(record[@"baselineRoutes"]) || ![record[@"baselineDNS"]isKindOfClass:NSDictionary.class] || !Match(record[@"physicalInterface"],@"\\A[a-zA-Z][a-zA-Z0-9]{0,14}\\z")){Fail(error,@"invalid closed Core route observation");return nil;}
     if([record[@"phase"]isEqual:@"prepared"]) {
       if(record[@"interface"]!=NSNull.null||![record[@"routes"]isEqual:KuroCoreAutoRoutePlan()]){Fail(error,@"prepared route observation is not the fixed unbound plan");return nil;}
@@ -405,6 +379,12 @@ typedef NS_ENUM(NSUInteger,KuroRouteObservationState) {
   if(lstat(path.fileSystemRepresentation,&metadata)){if(errno==ENOENT){if(error)*error=nil;return nil;}Fail(error,@"route observation existence is unknown");return nil;}
   return [self validatedRecord:NULL error:error];
 }
+- (NSDictionary *)retirementRecord:(NSString **)error {
+  NSString *failure=nil;
+  NSDictionary *record=[self preparedRecord:&failure];
+  if(failure) { Fail(error,failure); return nil; }
+  return record?:_pendingRetirement;
+}
 - (NSDictionary *)recordForInterface:(KuroCoreInterface)association bytes:(NSData **)bytes error:(NSString **)error {
   if(![self prepared:error])return nil;
   NSDictionary *record=[self validatedRecord:bytes error:error];if(!record)return nil;
@@ -414,11 +394,11 @@ typedef NS_ENUM(NSUInteger,KuroRouteObservationState) {
   NSArray *routes=[_backend routes:error];if(!routes)return nil;
   if(!KuroRouteBaseline(routes)){Fail(error,@"route snapshot is malformed or exceeds bound");return nil;}return routes;
 }
-- (BOOL)prepareForSession:(NSString *)session binding:(NSDictionary *)binding baselineRoutes:(NSArray *)baselineRoutes baselineDNS:(NSDictionary *)baselineDNS physicalInterface:(NSString *)physical error:(NSString **)error {
+- (BOOL)prepareForSession:(NSString *)session binding:(NSDictionary *)binding baselineRoutes:(NSArray *)baselineRoutes baselineDNS:(NSDictionary *)baselineDNS baselineUtuns:(NSDictionary *)utuns physicalInterface:(NSString *)physical error:(NSString **)error {
   _routesOff=NO;NSUUID *uuid=[session isKindOfClass:NSString.class]?[[NSUUID alloc]initWithUUIDString:session]:nil;
-  if(![self prepared:error]||_preparedRecord||_pendingRetirement||!uuid||![uuid.UUIDString isEqual:session]||!KuroRouteBinding(binding)||!KuroRouteBaseline(baselineRoutes)||![baselineDNS isKindOfClass:NSDictionary.class]||!Match(physical,@"\\A[a-zA-Z][a-zA-Z0-9]{0,14}\\z"))return Fail(error,@"route preparation requires canonical session, closed binding and baseline");
+  if(![self prepared:error]||_preparedRecord||_pendingRetirement||!uuid||![uuid.UUIDString isEqual:session]||!KuroRouteBinding(binding)||!KuroRouteBaseline(baselineRoutes)||!KuroUtunBaseline(utuns)||![baselineDNS isKindOfClass:NSDictionary.class]||!Match(physical,@"\\A[a-zA-Z][a-zA-Z0-9]{0,14}\\z"))return Fail(error,@"route preparation requires canonical session, closed binding and baseline");
   for(NSDictionary *existing in baselineRoutes)for(NSDictionary *target in KuroCoreAutoRoutePlan())if(KuroRouteKey(existing,target))return Fail(error,@"baseline already contains a Core auto-route key");
-  NSDictionary *record=@{@"format":@2,@"kind":@"core-auto-route-v1",@"session":session,@"binding":binding,@"baselineRoutes":baselineRoutes,@"baselineDNS":baselineDNS,@"physicalInterface":physical,@"routes":KuroCoreAutoRoutePlan(),@"phase":@"prepared",@"interface":NSNull.null};
+  NSDictionary *record=@{@"format":@2,@"kind":@"core-auto-route-v1",@"session":session,@"binding":binding,@"baselineRoutes":baselineRoutes,@"baselineDNS":baselineDNS,@"baselineUtuns":utuns,@"physicalInterface":physical,@"routes":KuroCoreAutoRoutePlan(),@"phase":@"prepared",@"interface":NSNull.null};
   NSData *data=JSONData(record);if(!data||data.length>MessageLimit)return Fail(error,@"route observation and baseline exceed 64KiB bound");
   record=KuroDecodeJSON(data,MessageLimit,error);if(!record||![self persist:record replacing:nil error:error])return NO;
   _preparedRecord=record;return YES;
@@ -452,6 +432,10 @@ typedef NS_ENUM(NSUInteger,KuroRouteObservationState) {
   if(![self prepared:error]||!KuroRouteAssociation(association)||!ownership){Fail(error,@"route observation requires a held live association");return KuroRouteObservationInvalid;}
   NSDictionary *record=[self validatedRecord:&bytes error:error];
   if(!record||![self matchingPreparation:record session:session association:association]||ownership(association,error)!=KuroRouteOwnerLive){Fail(error,@"route observation does not match this actor's prepared Core");return KuroRouteObservationInvalid;}
+  NSDictionary *baseline=record[@"baselineUtuns"];
+  if(baseline[@(association.interfaceName)] || [[baseline allValues]containsObject:@(association.interfaceIndex)]) {
+    Fail(error,@"observed Core utun collides with a pre-resume interface identity");return KuroRouteObservationInvalid;
+  }
   NSArray *targets=KuroCoreAutoRouteCandidate(association);
   KuroRouteObservationState state=[self snapshotReadiness:targets error:error];
   if(state==KuroRouteObservationInvalid)return state;
@@ -480,35 +464,15 @@ typedef NS_ENUM(NSUInteger,KuroRouteObservationState) {
   if(![[self journalBytes:error]isEqual:bytes])return Fail(error,@"route observation changed during confirmation");
   return [self syncDirectory:error];
 }
-- (BOOL)absent:(NSArray *)targets snapshot:(NSArray *)observed observation:(NSDictionary *)record heldObservation:(NSDictionary *)heldObservation error:(NSString **)error {
-  BOOL version2=[record[@"format"]isEqual:@2];
-  NSDictionary *association=version2 && [record[@"interface"]isKindOfClass:NSDictionary.class]?record[@"interface"]:nil;
-  for(NSDictionary *route in observed) {
-    NSString *reason=nil,*poolAddress=KuroRouteCorePoolOverlap(route);
-    if(association && ([route[@"interfaceName"]isEqual:association[@"interfaceName"]] || [route[@"interfaceIndex"]isEqual:association[@"interfaceIndex"]]))reason=@"recorded utun or fixed pool route remains; preserving observation";
-    else if([route[@"flags"]unsignedIntValue]&RTF_PROTO2)reason=@"legacy marked route remains; observation cannot authorize deletion";
-    else if(KuroPriorZeroIPv4Key(route))reason=@"prior zero-address IPv4 split route remains; preserving route and observation";
-    else for(NSDictionary *target in targets)if(KuroRouteKey(route,target)){reason=@"recorded Core route key remains; preserving route and observation";break;}
-    if(!reason && poolAddress && !KuroPhysicalDNSHostClone(route,observed,heldObservation))reason=@"recorded utun or fixed pool route remains; preserving observation";
-    if(reason)return Fail(error,[NSString stringWithFormat:@"%@; observed=%@",reason,KuroRouteAbsenceEvidence(route,association,poolAddress)]);
-  }
-  return YES;
-}
-- (BOOL)recoverRecordedAbsenceForHeldObservation:(NSDictionary *)heldObservation error:(NSString **)error {
+- (BOOL)recoverRecordedAbsence:(NSDictionary *)expectedRecord verifyAbsence:(KuroSessionHook)verifyAbsence error:(NSString **)error {
   _routesOff=NO;_preparedRecord=nil;
   NSString *failure=nil;
-  if(![self prepared:&failure])return Fail(error,[NSString stringWithFormat:@"stage=route-retirement-path; %@",failure?:@"unsafe retirement path"]);
+  if(!verifyAbsence || ![self prepared:&failure])return Fail(error,[NSString stringWithFormat:@"stage=route-retirement-path; %@",failure?:@"absence verifier or safe path unavailable"]);
   NSDictionary *record=[self preparedRecord:&failure];if(failure)return Fail(error,[NSString stringWithFormat:@"stage=route-retirement-journal; %@",failure]);
   if(_pendingRetirement&&record&&![_pendingRetirement isEqual:record])return Fail(error,@"stage=route-retirement-journal; a different observation appeared during retirement");
-  if(!record)record=_pendingRetirement?:_retiredObservation;
-  if(heldObservation && ![record isEqual:heldObservation])return Fail(error,@"stage=route-retirement-journal; held route observation changed before retirement");
-  NSArray *targets=record?record[@"routes"]:KuroCoreAutoRoutePlan();
-  for (unsigned pass=1;pass<=2;pass++) {
-    failure=nil;
-    NSArray *snapshot=[self snapshot:&failure];
-    if(!snapshot)return Fail(error,[NSString stringWithFormat:@"stage=route-retirement-read-%u; %@",pass,failure?:@"snapshot unavailable"]);
-    if(![self absent:targets snapshot:snapshot observation:record heldObservation:heldObservation error:&failure])return Fail(error,[NSString stringWithFormat:@"stage=route-retirement-absence-%u; %@",pass,failure]);
-  }
+  if(!record)record=_pendingRetirement?:(expectedRecord?_retiredObservation:nil);
+  if((expectedRecord || record) && ![record isEqual:expectedRecord])return Fail(error,@"stage=route-retirement-journal; authorized route observation changed before retirement");
+  if(!verifyAbsence(error))return NO;
   NSString *path=[_directory stringByAppendingPathComponent:KuroRouteJournal];
   if(Exists(path)) {
     NSData *bytes=nil;failure=nil;NSDictionary *current=[self validatedRecord:&bytes error:&failure];if(![current isEqual:record]||![[self journalBytes:&failure]isEqual:bytes])return Fail(error,[NSString stringWithFormat:@"stage=route-retirement-revalidate; %@",failure?:@"route observation changed during absence check"]);
@@ -516,6 +480,6 @@ typedef NS_ENUM(NSUInteger,KuroRouteObservationState) {
     if(unlink(path.fileSystemRepresentation))return Fail(error,@"stage=route-retirement-unlink; route observation absence retirement failed");
   }
   failure=nil;if(![self syncDirectory:&failure])return Fail(error,[NSString stringWithFormat:@"stage=route-retirement-sync; %@",failure?:@"directory sync did not complete"]);
-  _pendingRetirement=nil;_retiredObservation=[record[@"format"]isEqual:@2]?record:nil;_routesOff=YES;return YES;
+  _pendingRetirement=nil;_retiredObservation=record;_routesOff=YES;return YES;
 }
 @end

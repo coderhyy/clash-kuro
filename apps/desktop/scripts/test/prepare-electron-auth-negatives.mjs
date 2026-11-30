@@ -6,9 +6,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { macosClientPin } from './macos-client-pin.mjs'
-
-export const authEndpoint = '/Library/PrivilegedHelperTools/dev.kuro.tun-run/auth.sock'
+import { authEndpoint, macosClientPin } from '../macos-client-pin.mjs'
 
 // The experiment driver runs this source separately under the same ordinary UID.
 // It cannot select another endpoint/operation; only a structured native denial counts as a successful negative.

@@ -132,9 +132,12 @@ static NSDictionary *KuroDNSPreflight(NSDictionary *records, NSString **error) {
 // Production caller supplies held-session route authority and an actual internal
 // DNS probe, never booleans/config fields received from the App.
 - (BOOL)installForSession:(NSString *)session routes:(KuroOwnedRoutes *)routes interface:(KuroCoreInterface)association ownership:(KuroRouteOwnership)ownership dnsReady:(BOOL (^)(NSString **))dnsReady error:(NSString **)error;
+- (BOOL)confirmOwnedSession:(NSString *)session error:(NSString **)error;
 // Only proves this component's recorded key was removed/absent; never Core or routes off.
 - (BOOL)recoverDNS:(NSString **)error;
 - (BOOL)recoverDNSAbsence:(NSString **)error;
+- (BOOL)recoverDNSForSession:(NSString *)session error:(NSString **)error;
+- (BOOL)recoverDNSAbsenceForSession:(NSString *)session error:(NSString **)error;
 @end
 @implementation KuroOwnedDNS
 - (instancetype)initWithDirectory:(NSString *)directory owner:(uid_t)owner backend:(id<KuroDNSStore>)backend {
@@ -188,7 +191,8 @@ static NSDictionary *KuroDNSPreflight(NSDictionary *records, NSString **error) {
   // The prepared record survives every subsequent failure, including a backend
   // that reports failure after the insertion actually landed.
   NSDictionary *current = [_backend dnsRecords:&failure];
-  if (failure || ![current isEqual:baseline]) return Fail(error, @"DNS changed after preflight; prepared journal retained without writing DNS");
+  if (failure || ![current isEqual:baseline]) return Fail(error, @"DNS changed during publication; prepared journal retained without writing DNS");
+  if ([_backend valueForDNSKey:key error:&failure] || failure) return Fail(error, @"DNS target key is occupied or cannot be observed; prepared journal retained without writing DNS");
   if (!admission(error) || ![_backend addTemporaryDNSValue:KuroDNSValue() key:key error:error]) return NO;
   failure = nil;
   id observed = [_backend valueForDNSKey:key error:&failure];
@@ -201,18 +205,34 @@ static NSDictionary *KuroDNSPreflight(NSDictionary *records, NSString **error) {
   if (!admission(&admissionFailure)) return Fail(error,[NSString stringWithFormat:@"temporary DNS write was not independently confirmed; journal retained; stage=post-write-admission; reason=%@",admissionFailure?[admissionFailure substringToIndex:MIN(admissionFailure.length,(NSUInteger)1024)]:@"admission returned false without reason"]);
   return YES;
 }
-- (BOOL)recoverDNS:(NSString **)error { return [self recoverDNSAllowRemoval:YES error:error]; }
-- (BOOL)recoverDNSAbsence:(NSString **)error { return [self recoverDNSAllowRemoval:NO error:error]; }
-- (BOOL)recoverDNSAllowRemoval:(BOOL)allowRemoval error:(NSString **)error {
+- (BOOL)confirmOwnedSession:(NSString *)session error:(NSString **)error {
+  if (![self onThread:error]) return NO;
+  NSString *key=KuroDNSKey(session),*failure=nil;
+  id value=key?[_backend valueForDNSKey:key error:&failure]:nil;
+  if(failure)return Fail(error,failure);
+  return [value isEqual:KuroDNSValue()] || Fail(error,@"owned DNS key changed or disappeared during active session");
+}
+- (BOOL)recoverDNS:(NSString **)error { return [self recoverDNSForSession:nil error:error]; }
+- (BOOL)recoverDNSAbsence:(NSString **)error { return [self recoverDNSAbsenceForSession:nil error:error]; }
+- (BOOL)recoverDNSForSession:(NSString *)session error:(NSString **)error { return [self recoverDNSForSession:session allowRemoval:YES error:error]; }
+- (BOOL)recoverDNSAbsenceForSession:(NSString *)session error:(NSString **)error { return [self recoverDNSForSession:session allowRemoval:NO error:error]; }
+- (BOOL)recoverDNSForSession:(NSString *)session allowRemoval:(BOOL)allowRemoval error:(NSString **)error {
   if (![self onThread:error]) return NO;
   _dnsOff = NO;
   if (![self protectedDirectory:error]) return NO;
   NSString *path = [_directory stringByAppendingPathComponent:KuroDNSJournal];
   NSString *failure = nil;
-  NSDictionary *records = [_backend dnsRecords:&failure];
-  if (failure || ![records isKindOfClass:NSDictionary.class]) return Fail(error, @"DNS recovery cannot observe retained keys");
+  NSDictionary *records = nil;
+  if (!session) {
+    records = [_backend dnsRecords:&failure];
+    if (failure || ![records isKindOfClass:NSDictionary.class]) return Fail(error, @"DNS recovery cannot observe retained keys");
+  }
   if (!Exists(path)) {
     for (NSString *key in records) if (![key isKindOfClass:NSString.class] || [key hasPrefix:KuroDNSPrefix]) return Fail(error, @"retained DNS key has no ownership journal; refusing deletion");
+    if (session) {
+      NSString *key=KuroDNSKey(session);
+      if (!key || [_backend valueForDNSKey:key error:&failure] || failure) return Fail(error,@"owned DNS key absence cannot be confirmed without its journal");
+    }
     if(![self syncDirectory:error])return NO;
     _dnsOff = YES; return YES;
   }
@@ -223,6 +243,7 @@ static NSDictionary *KuroDNSPreflight(NSDictionary *records, NSString **error) {
   if (!Keys(record, @[@"format", @"kind", @"session", @"key", @"before", @"after", @"baseline"]) || !KuroNumber(record[@"format"], 1, 1) ||
     ![record[@"kind"] isEqual:@"dns-temporary-v1"] || ![record[@"key"] isEqual:KuroDNSKey(record[@"session"])] ||
     record[@"before"] != NSNull.null || ![record[@"after"] isEqual:KuroDNSValue()] || !KuroDNSPreflight(record[@"baseline"], error)) return Fail(error, @"DNS recovery journal is incomplete or not this fixed operation");
+  if (session && ![record[@"session"]isEqual:session])return Fail(error,@"DNS recovery journal belongs to a different session; preserving key and receipt");
   for (NSString *key in records) if (![key isKindOfClass:NSString.class] || ([key hasPrefix:KuroDNSPrefix] && ![key isEqual:record[@"key"]])) return Fail(error, @"multiple/unrecorded DNS owners require manual recovery");
   id observed = [_backend valueForDNSKey:record[@"key"] error:&failure];
   if (failure) return Fail(error, @"DNS recovery readback failed; ownership unknown");
@@ -234,9 +255,11 @@ static NSDictionary *KuroDNSPreflight(NSDictionary *records, NSString **error) {
     // Revalidate both authorities immediately before the non-CAS store removal.
     // The protected journal/unique UUID do not authorize removing changed values.
     if(![ReadProtected(_directory,path,_owner,error)isEqual:bytes])return Fail(error,@"DNS journal changed before removal; preserve key and receipt");
-    NSDictionary *latest=[_backend dnsRecords:&failure];
-    if(failure || ![latest isKindOfClass:NSDictionary.class])return Fail(error,@"DNS removal cannot reobserve retained keys");
-    for(NSString *key in latest)if(![key isKindOfClass:NSString.class] || ([key hasPrefix:KuroDNSPrefix] && ![key isEqual:record[@"key"]]))return Fail(error,@"additional DNS owner appeared before removal; preserve keys");
+    if(!session) {
+      NSDictionary *latest=[_backend dnsRecords:&failure];
+      if(failure || ![latest isKindOfClass:NSDictionary.class])return Fail(error,@"DNS removal cannot reobserve retained keys");
+      for(NSString *key in latest)if(![key isKindOfClass:NSString.class] || ([key hasPrefix:KuroDNSPrefix] && ![key isEqual:record[@"key"]]))return Fail(error,@"additional DNS owner appeared before removal; preserve keys");
+    }
     failure=nil;id current=[_backend valueForDNSKey:record[@"key"] error:&failure];
     if(failure || ![current isEqual:record[@"after"]])return Fail(error,@"DNS target changed before removal; preserve key and receipt");
     if(![ReadProtected(_directory,path,_owner,error)isEqual:bytes])return Fail(error,@"DNS journal changed before removal; preserve key and receipt");

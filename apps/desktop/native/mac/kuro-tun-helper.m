@@ -353,6 +353,7 @@ static KuroTunService *ProductionService(void) {
     return [network preflightConfig:config error:error];
   };
   hooks.prepareNetwork=^BOOL(NSString *session,NSDictionary *binding,NSString **error) { return [network prepareSession:session binding:binding error:error]; };
+  hooks.ownedUtunEvidence=^NSDictionary *(NSString **error) { return [network ownedUtunEvidence:error]; };
   hooks.physicalInterface=^NSString *{ return network.runtimeInterfaceName; };
   hooks.readinessHosts=^NSDictionary *{ return KuroProductionRuntimeFields()[@"hosts"]; };
   hooks.ready=^BOOL(pid_t child,NSString *session,NSString **error) { return [network readyChild:child session:session error:error]; };

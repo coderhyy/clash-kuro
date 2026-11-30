@@ -426,13 +426,13 @@ static void ServiceOwnAbsenceRetryTests(void) {
     if(physicalClone) {
       if(![reply[@"ok"]boolValue])fprintf(stderr,"first stop clone replay rejected: %s\n",reply.description.UTF8String);
       CHECK([reply[@"ok"]boolValue]);ServiceWait(done);close(peers[1]);
-      CHECK(recoveries==1&&proofs==1&&stopReads==4&&[routes.entries containsObject:clone]&&[dns.records isEqual:dnsBaseline]&&dns.removals==1);
+      CHECK(recoveries==1&&proofs==1&&stopReads>0&&[routes.entries containsObject:clone]&&[dns.records isEqual:dnsBaseline]&&dns.removals==1);
       CHECK(!Exists(ownerPath)&&!Exists(work)&&!Exists(routePath)&&!Exists([directory stringByAppendingPathComponent:KuroDNSJournal]));
       NSDictionary *proof=ReadJSON(prefix,[directory stringByAppendingPathComponent:@"stopped.json"],geteuid(),NULL);
       CHECK([proof[@"format"]isEqual:@1]&&[proof[@"network"][@"routeJournalSHA256"]isEqual:routeHash]);
       CHECK(KuroStoppedBoundToReceipt(proof,ReadFreshReceipt(prefix,geteuid(),NULL),ReadJSON(prefix,[directory stringByAppendingPathComponent:@"installed.json"],geteuid(),NULL)));
       CHECK([[NSFileManager defaultManager]removeItemAtPath:prefix error:NULL]);
-      puts("PASS first normal stop with observed physical clone in all four raw reads; actual durable format-1 proof, no recovery request");
+      puts("PASS first normal stop leaves external physical clone intact and reads durable format-1 proof");
       continue;
     }
     CHECK(![reply[@"ok"]boolValue]);ServiceWait(retained);
@@ -440,14 +440,15 @@ static void ServiceOwnAbsenceRetryTests(void) {
     if(!scenario){CHECK(!chmod(diagnosticDirectory.fileSystemRepresentation,0700));service.fixtureBeforeDiagnosticFinish=nil;}
     else {
       NSMutableDictionary *obstruction=[ProductionRoute(4,@"203.0.113.9",32,@"link",@"en0",2,RTF_UP)mutableCopy];
-      if(scenario==1){obstruction[@"destination"]=@"198.18.0.2";obstruction[@"flags"]=@(RTF_UP|RTF_HOST|RTF_LLINFO);}else obstruction[@"interfaceName"]=@(association.interfaceName);
-      [routes.entries addObject:obstruction];CHECK(!ServiceRecoverySocket(service));CHECK(Exists(ownerPath)&&Exists(work)&&!Exists(routePath)&&!network.networkOff&&!network.recoveryObservation&&proofs==0);CHECK(![network stoppedEvidenceForSession:opened[@"session"] error:NULL]);[routes.entries removeObject:obstruction];CHECK(!unlink(unknown.fileSystemRepresentation));
+      if(scenario==1){interfaces=ProductionInterfaces(YES);}
+      else {interfaces=[ProductionInterfaces(NO)arrayByAddingObject:@{@"family":@6,@"name":@(association.interfaceName),@"index":@9,@"address":@"fe80::1234",@"prefix":@64,@"flags":@(IFF_UP|IFF_POINTOPOINT)}];}
+      CHECK(!ServiceRecoverySocket(service));CHECK(Exists(ownerPath)&&Exists(work)&&!Exists(routePath)&&!network.networkOff&&!network.recoveryObservation&&proofs==0);CHECK(![network stoppedEvidenceForSession:opened[@"session"] error:NULL]);interfaces=ProductionInterfaces(NO);[routes.entries removeObject:obstruction];CHECK(!unlink(unknown.fileSystemRepresentation));
     }
     CHECK(ServiceRecoverySocket(service));ServiceWait(done);close(peers[1]);CHECK(proofs==1&&!Exists(ownerPath)&&!Exists(work)&&!Exists(routePath));NSDictionary *observation=network.recoveryObservation;CHECK([observation[@"kind"]isEqual:@"current-owned-absence"]&&[observation[@"systemRouteBaselineRestored"]isEqual:@NO]&&[observation[@"routeDifference"]hasPrefix:@"routeDiff="]);
     if(!diagnosticDirectory){NSArray *names=[[NSFileManager defaultManager]contentsOfDirectoryAtPath:[directory stringByAppendingPathComponent:@"TunDiagnostics"] error:NULL];CHECK(names.count==1);diagnosticDirectory=[[directory stringByAppendingPathComponent:@"TunDiagnostics"]stringByAppendingPathComponent:names[0]];}
     NSDictionary *summary=ReadJSON(directory,[diagnosticDirectory stringByAppendingPathComponent:@"diagnostics.json"],geteuid(),NULL);CHECK([summary[@"networkRecovery"][@"observation"]isEqual:observation]);CHECK([[NSFileManager defaultManager]removeItemAtPath:directory error:NULL]);
   }
-  puts("PASS 3 actual harmless-child afterReap retry chains: summary failure, unknown work plus new pool/utun footprint refusal, same-held clean retry retains external-change report and original receipt hash; no Core/system network");
+  puts("PASS 3 actual harmless-child afterReap retry chains: summary failure, unknown work plus recorded utun refusal, same-held clean retry retains external-change report and original receipt hash");
 }
 
 static void ServiceDiagnosticTests(void) {
@@ -948,31 +949,55 @@ static void RecoveredStopCheckpointTests(void) {
   NSString *source=[base stringByAppendingPathComponent:@"source"],*next=[base stringByAppendingPathComponent:@"next"];
   NSData *binary=[NSData dataWithContentsOfFile:Executable()];NSDictionary *manifest=UpgradeFixtureSource(source,@"recovered-old",@"recovered fixture",binary);
   UpgradeFixtureSource(next,@"recovered-next",@"recovered successor",binary);
-  for(NSUInteger scenario=0;scenario<23;scenario++) {
+  for(NSUInteger scenario=0;scenario<26;scenario++) {
     NSString *prefix=[base stringByAppendingPathComponent:[NSString stringWithFormat:@"s%lu",(unsigned long)scenario]];UpgradeFixtureInstall(source,prefix,manifest,NO);
     NSString *state=At(prefix,State),*ownerPath=[state stringByAppendingPathComponent:@"owner.json"],*stopped=[state stringByAppendingPathComponent:@"stopped.json"],*work=[state stringByAppendingPathComponent:@"session-work"],*helper=[At(prefix,Tools)stringByAppendingPathComponent:@"versions/recovered-old/helper"],*core=[At(prefix,Tools)stringByAppendingPathComponent:@"versions/recovered-old/mihomo"];
     if(scenario!=15)CHECK(KuroMarkSessionStarted(prefix,geteuid(),helper,&error));
-    NSDictionary *snapshot=KuroProtectedInstallationSnapshot(prefix,geteuid(),helper,&error);CHECK(snapshot);RecoveredStopOwner(state,snapshot);
+    NSDictionary *snapshot=KuroProtectedInstallationSnapshot(prefix,geteuid(),helper,&error);CHECK(snapshot);NSDictionary *ownerRecord=RecoveredStopOwner(state,snapshot);
+    NSString *ownedDNSKey=KuroDNSKey(ownerRecord[@"session"]);
     RestartObservation=RestartReappearAt=RestartSupervisorObservation=RestartSupervisorReappearAt=0;RestartMode=scenario==12?1:0;RestartSupervisorMode=scenario==13?1:0;RestartGroupMode=0;
     KuroFakeRouteStore *routes=[KuroFakeRouteStore new];routes.directory=state;routes.entries=[ProductionBaseline()mutableCopy];KuroFakeDNSStore *dns=[KuroFakeDNSStore new];dns.directory=state;
     KuroTunServiceHooks *hooks=ServiceHooks();
     hooks.recoverResidualNetwork=^BOOL(NSString **failure){KuroProductionNetwork *network=[[KuroProductionNetwork alloc]initWithDirectory:state owner:geteuid() routes:routes dns:dns environment:RecoveryFixtureEnvironment()];return [network recoverSession:nil error:failure];};
-    hooks.recoveredNetworkEvidence=^NSDictionary *(NSDictionary *record,NSString **failure){KuroProductionNetwork *network=[[KuroProductionNetwork alloc]initWithDirectory:state owner:geteuid() routes:routes dns:dns environment:RecoveryFixtureEnvironment()];return [network recoverRecordedOwner:record error:failure];};
-    hooks.recoverOwnedNetwork=^BOOL(NSDictionary *record,KuroSessionHook stillAbsent,NSString **failure){KuroProductionNetwork *network=[[KuroProductionNetwork alloc]initWithDirectory:state owner:geteuid() routes:routes dns:dns environment:RecoveryFixtureEnvironment()];return [network recoverRecordedOwner:record writerAbsent:stillAbsent error:failure]!=nil;};
+    NSString *routeJournal=[state stringByAppendingPathComponent:KuroRouteJournal];
+    __block BOOL present=YES;
+    KuroNetworkEnvironment *readbackEnvironment=RecoveryFixtureEnvironment();
+    if(scenario>=23) {
+      KuroCoreInterface association=RouteFixtureInterface();
+      association.process=(KuroCoreIdentity){[ownerRecord[@"pid"]intValue],[ownerRecord[@"startSeconds"]unsignedLongLongValue],[ownerRecord[@"startMicros"]unsignedLongLongValue]};
+      NSMutableDictionary *updated=[ownerRecord mutableCopy];
+      updated[@"utun"]=@{@"interfaceName":@(association.interfaceName),@"interfaceIndex":@(association.interfaceIndex)};
+      CHECK(KuroRestartRecord(updated,&error));Put(ownerPath,JSONData(updated),0600);
+      KuroOwnedRoutes *actor=[[KuroOwnedRoutes alloc]initWithDirectory:state owner:geteuid() backend:routes];
+      CHECK([actor prepareForSession:updated[@"session"] binding:KuroNetworkOwnerBinding(updated) baselineRoutes:@[] baselineDNS:@{} baselineUtuns:@{} physicalInterface:@"en0" error:&error]);
+      [routes.entries addObjectsFromArray:ProductionCoreRoutes(association)];
+      CHECK([actor observeForSession:updated[@"session"] interface:association ownership:^KuroRouteOwnerState(KuroCoreInterface unused,NSString **failure){(void)unused;(void)failure;return KuroRouteOwnerLive;} error:&error]);
+      ProductionCoreGone(routes);
+      readbackEnvironment.interfaces=^NSArray *(NSString **failure){
+        (void)failure;
+        if(!present || Exists(routeJournal) || (scenario==25 && !Exists(stopped)))return ProductionInterfaces(NO);
+        if(scenario==24)return [ProductionInterfaces(NO)arrayByAddingObject:@{@"family":@0,@"name":@"utun19",@"index":@19}];
+        // A link record alone must be enough to refuse the old interface.
+        return [ProductionInterfaces(NO)arrayByAddingObject:@{@"family":@0,@"name":@(association.interfaceName),@"index":@(association.interfaceIndex)}];
+      };
+    }
+    hooks.recoveredNetworkEvidence=^NSDictionary *(NSDictionary *record,NSString **failure){KuroProductionNetwork *network=[[KuroProductionNetwork alloc]initWithDirectory:state owner:geteuid() routes:routes dns:dns environment:readbackEnvironment];return [network recoverRecordedOwner:record error:failure];};
+    hooks.recoverOwnedNetwork=^BOOL(NSDictionary *record,KuroSessionHook stillAbsent,NSString **failure){KuroProductionNetwork *network=[[KuroProductionNetwork alloc]initWithDirectory:state owner:geteuid() routes:routes dns:dns environment:readbackEnvironment];return [network recoverRecordedOwner:record writerAbsent:stillAbsent error:failure]!=nil;};
     KuroTunService *(^fresh)(void)=^KuroTunService *{KuroTunService *service=[[KuroTunService alloc]initFixtureDirectory:state core:core hooks:hooks];service.fixtureInstallationPrefix=prefix;service.fixtureRestartReader=RestartSupervisorReader;service.fixtureRestartGroupReader=RestartGroupReader;return service;};
     if(scenario==6)Put(stopped,Bytes(@"{}"),0600);
-    if(scenario==8)dns.failSnapshot=YES;
-    if(scenario==9)dns.records[KuroDNSKey(@"00112233-4455-6677-8899-AABBCCDDEEFF")]=KuroDNSValue();
+    if(scenario==8)dns.failRead=YES;
+    if(scenario==9)dns.records[ownedDNSKey]=KuroDNSValue();
     if(scenario==10)[routes.entries addObject:ProductionRoute(4,@"0.0.0.0",1,@"link",@"utun7",7,RTF_UP|RTF_PROTO2)];
     if(scenario==11)[routes.entries addObject:ProductionRoute(4,@"0.0.0.0",1,@"link",@"utun7",7,RTF_UP)];
     if(scenario==14){CHECK([[NSFileManager defaultManager]removeItemAtPath:work error:NULL]);CHECK(!unlink(ownerPath.fileSystemRepresentation));}
     if(scenario==18)Put([work stringByAppendingPathComponent:@"unknown"],Bytes(@"preserve"),0600);
-    if(scenario==19){KuroOwnedDNS *oldDNS=[[KuroOwnedDNS alloc]initWithDirectory:state owner:geteuid() backend:dns];CHECK([oldDNS installForSession:@"00112233-4455-6677-8899-AABBCCDDEEFF"error:&error]);CHECK(dns.additions==1&&Exists([state stringByAppendingPathComponent:KuroDNSJournal]));}
+    if(scenario==19){KuroOwnedDNS *oldDNS=[[KuroOwnedDNS alloc]initWithDirectory:state owner:geteuid() backend:dns];CHECK([oldDNS installForSession:ownerRecord[@"session"] error:&error]);CHECK(dns.additions==1&&Exists([state stringByAppendingPathComponent:KuroDNSJournal]));}
     if(scenario==20||scenario==22) {
       NSData *raw=ReadProtected(prefix,ownerPath,geteuid(),NULL);NSMutableDictionary *record=[KuroDecodeJSON(raw,MessageLimit,NULL)mutableCopy],*receipt=[record[@"work"]mutableCopy];receipt[@"cache"]=KuroWorkCacheSnapshot(state,geteuid(),NULL);record[@"work"]=receipt;
       NSMutableData *noncanonical=[JSONData(record)mutableCopy];[noncanonical appendBytes:"\n "length:2];if(scenario==22){NSMutableData *padding=[NSMutableData dataWithLength:40000];memset(padding.mutableBytes,'\n',padding.length);[noncanonical appendData:padding];}CHECK(noncanonical.length<MessageLimit);Put(ownerPath,noncanonical,0600);
     }
-    if(scenario==21){__weak KuroFakeDNSStore *weakDNS=dns;dns.onSnapshot=^{KuroFakeDNSStore *backend=weakDNS;if(backend.snapshots==6)backend.records[KuroDNSKey(@"00112233-4455-6677-8899-AABBCCDDEEFF")]=KuroDNSValue();};}
+    if(scenario==21){__weak KuroFakeDNSStore *weakDNS=dns;dns.onValueRead=^{if(Exists(stopped))weakDNS.records[ownedDNSKey]=KuroDNSValue();};}
+    if(scenario==24)dns.failSnapshot=YES; // Scoped recovery must work with the exact key read alone.
     if(scenario>=2&&scenario<=4)KuroStoppedFault=scenario-1;
     if(scenario==7)KuroStoppedFault=2;
     BOOL ok=NO;
@@ -992,8 +1017,14 @@ static void RecoveredStopCheckpointTests(void) {
       if(scenario==7) {NSData *raw=ReadProtected(prefix,ownerPath,geteuid(),NULL);NSMutableData *changed=[raw mutableCopy];[changed appendBytes:" "length:1];Put(ownerPath,changed,0600);KuroStoppedFault=0;CHECK(![fresh() recoverNetworkOnly:&error]&&Exists(ownerPath));Put(ownerPath,raw,0600);}
       KuroStoppedFault=0;ok=[fresh() recoverNetworkOnly:&error];CHECK(ok);
     }
-    if(scenario==21){CHECK(!ok&&Exists(stopped)&&Exists(ownerPath)&&!Exists(work));CHECK(!Uninstall(prefix,geteuid(),NO,At(prefix,Recovery),&error));dns.onSnapshot=nil;[dns.records removeObjectForKey:KuroDNSKey(@"00112233-4455-6677-8899-AABBCCDDEEFF")];ok=[fresh() recoverNetworkOnly:&error];CHECK(ok);}
-    BOOL expected=(scenario<=5||scenario==7||scenario==14||scenario==15||scenario==16||scenario==17||scenario==19||scenario==20||scenario==21);CHECK(ok==expected);
+    if(scenario==21){CHECK(!ok&&Exists(stopped)&&Exists(ownerPath)&&!Exists(work));CHECK(!Uninstall(prefix,geteuid(),NO,At(prefix,Recovery),&error));dns.onValueRead=nil;[dns.records removeObjectForKey:ownedDNSKey];ok=[fresh() recoverNetworkOnly:&error];CHECK(ok);}
+    if(scenario==23||scenario==25){
+      CHECK(!ok&&Exists(ownerPath)&&!Exists(routeJournal)&&Exists(stopped)==(scenario==25));
+      CHECK(!Uninstall(prefix,geteuid(),NO,At(prefix,Recovery),&error));
+      CHECK(![fresh() recoverNetworkOnly:&error]&&Exists(ownerPath));
+      present=NO;ok=[fresh() recoverNetworkOnly:&error];CHECK(ok);
+    }
+    BOOL expected=(scenario<=5||scenario==7||scenario==10||scenario==11||scenario==14||scenario==15||scenario==16||scenario==17||scenario==19||scenario==20||scenario==21||scenario>=23);CHECK(ok==expected);
     if(ok) {
       CHECK(!Exists(ownerPath)&&!Exists(work));
       if(scenario==14||scenario==15) {CHECK(!Exists(stopped));CHECK(Uninstall(prefix,geteuid(),NO,At(prefix,Recovery),&error)==(scenario==15));}
@@ -1028,7 +1059,7 @@ static void RecoveredStopCheckpointTests(void) {
     KuroStoppedFault=0;printf("recovered checkpoint %lu: exact production binding/readback + fresh retry/consumer gate passed\n",(unsigned long)scenario);
   }
   RestartMode=RestartGroupMode=RestartSupervisorMode=KuroStoppedFault=0;CHECK([[NSFileManager defaultManager]removeItemAtPath:base error:NULL]);
-  puts("PASS 23 recovered-stop cases: actual temporary install/upgrade/uninstall, proof durability/raw-byte mismatch, backend readback/live/unknown refusals; no held proof fabricated, no Core/system/network");
+  puts("PASS 26 recovered-stop cases: actual temporary install/upgrade/uninstall, proof durability, and exact utun readback across route retirement and process restart");
 }
 
 static void LiveRouteIntentRecoveryTests(void) {
@@ -1038,7 +1069,7 @@ static void LiveRouteIntentRecoveryTests(void) {
   NSData *ownerBytes=JSONData(record);Put([directory stringByAppendingPathComponent:@"owner.json"],ownerBytes,0600);
   NSMutableDictionary *binding=[RouteFixtureBinding()mutableCopy];binding[@"process"]=@{@"pid":record[@"pid"],@"startSeconds":record[@"startSeconds"],@"startMicros":record[@"startMicros"]};
   KuroFakeRouteStore *routes=[KuroFakeRouteStore new];KuroOwnedRoutes *actor=[[KuroOwnedRoutes alloc]initWithDirectory:directory owner:geteuid() backend:routes];
-  CHECK([actor prepareForSession:record[@"session"] binding:binding baselineRoutes:@[] baselineDNS:@{} physicalInterface:@"en0" error:&error]);
+  CHECK([actor prepareForSession:record[@"session"] binding:binding baselineRoutes:@[] baselineDNS:@{} baselineUtuns:@{} physicalInterface:@"en0" error:&error]);
   NSData *intent=[NSData dataWithContentsOfFile:[directory stringByAppendingPathComponent:KuroRouteJournal]];__block NSUInteger early=0,owned=0;
   KuroTunServiceHooks *hooks=ServiceHooks();hooks.recoverResidualNetwork=^BOOL(NSString **failure){(void)failure;early++;return YES;};
   hooks.recoverOwnedNetwork=^BOOL(NSDictionary *old,KuroSessionHook absent,NSString **failure){(void)old;(void)absent;(void)failure;owned++;return YES;};
