@@ -51,9 +51,22 @@ static NSDictionary *Payload(NSString *prefix) {
 #import "tun-service.test.m"
 #import "tun-admission.test.m"
 #import "tun-control-socket.test.m"
+static void RunNativeSuite(const char *name, void (*test)(void)) {
+  uint64_t started = clock_gettime_nsec_np(CLOCK_MONOTONIC), drainStarted;
+  fprintf(stderr, "native-suite %s: started\n", name);
+  @autoreleasepool {
+    test();
+    drainStarted = clock_gettime_nsec_np(CLOCK_MONOTONIC);
+  }
+  uint64_t finished = clock_gettime_nsec_np(CLOCK_MONOTONIC);
+  fprintf(stderr, "native-suite %s: passed elapsedMs=%.3f drainMs=%.3f\n",
+    name, (finished - started) / 1e6, (finished - drainStarted) / 1e6);
+}
+
 int main(int argc, const char **argv) {
   setvbuf(stdout,NULL,_IONBF,0); // Preserve completed-test evidence if the suite watchdog fires.
   int environmentFixture=SessionEnvironmentFixtureMain(argc,argv);if(environmentFixture>=0)return environmentFixture;
+  uint64_t drainStarted;
   @autoreleasepool {
     if(argc==4&&!strcmp(argv[1],"--upgrade-package-layout-fixture")){char canonical[PATH_MAX];CHECK(geteuid()!=0&&realpath(argv[2],canonical));NSString *error=nil;BOOL ok=UpgradePackageLayoutFixture(@(canonical),@(argv[3]),&error);if(!ok)fprintf(stderr,"package layout: %s\n",error.UTF8String);return ok?0:1;}
     if(argc==2&&!strcmp(argv[1],"--upgrade-tests")){UpgradeTests();return 0;}
@@ -84,18 +97,20 @@ int main(int argc, const char **argv) {
       CHECK(Uninstall(prefix, geteuid(), NO, Executable(), &error));
       return 0;
     }
-    // Whole-suite watchdog; individual process and protocol deadlines remain unchanged.
-    CHECK(geteuid() != 0); alarm(80);
-    SessionTests();
-    ConfigTests();
-    PeerIdentityTests();
-    NetworkTests();
-    InterfaceTests();
-    ClientPinTests();
-    FreshInstallTests();
-    ControlSocketLifecycleTests();
-    AuthTests();
-    ServiceTests();
+    // The hosted install/recovery matrix has reached 80s before teardown.
+    CHECK(geteuid() != 0); alarm(120);
+    RunNativeSuite("session", SessionTests);
+    RunNativeSuite("config", ConfigTests);
+    RunNativeSuite("peer-identity", PeerIdentityTests);
+    RunNativeSuite("network", NetworkTests);
+    RunNativeSuite("interface", InterfaceTests);
+    RunNativeSuite("client-pin", ClientPinTests);
+    RunNativeSuite("fresh-install", FreshInstallTests);
+    RunNativeSuite("control-socket", ControlSocketLifecycleTests);
+    RunNativeSuite("auth", AuthTests);
+    RunNativeSuite("service", ServiceTests);
+    uint64_t protocolStarted = clock_gettime_nsec_np(CLOCK_MONOTONIC);
+    fputs("native-suite protocol-install: started\n", stderr);
     NSString *error = nil;
     for (NSString *op in @[@"status", @"recover", @"start", @"stop"]) {
       NSString *json = [NSString stringWithFormat:@"{\"version\":1,\"operation\":\"%@\"}\n", op];
@@ -184,9 +199,14 @@ int main(int argc, const char **argv) {
     CHECK(!Exists([At(prefix, Tools) stringByAppendingPathComponent:[@"versions" stringByAppendingPathComponent:manifest[@"release"]]]));
     CHECK([Status(prefix, geteuid())[@"status"][@"state"] isEqual:@"unknown"]);
     CHECK([[NSFileManager defaultManager] removeItemAtPath:prefix error:NULL]);
-    puts("PASS native protocol, audit-token identity rejection, protected paths/metadata and isolated install/uninstall");
-    fputs("native-suite boundary: before final autorelease pool drain\n", stderr);
+    drainStarted = clock_gettime_nsec_np(CLOCK_MONOTONIC);
+    fprintf(stderr, "native-suite boundary: before final autorelease pool drain (protocolInstallMs=%.3f)\n",
+      (drainStarted - protocolStarted) / 1e6);
   }
-  fputs("native-suite boundary: after final autorelease pool drain, returning\n", stderr);
+  uint64_t drained = clock_gettime_nsec_np(CLOCK_MONOTONIC);
+  alarm(0);
+  fprintf(stderr, "native-suite boundary: after final autorelease pool drain, returning (drainMs=%.3f)\n",
+    (drained - drainStarted) / 1e6);
+  puts("PASS native protocol, audit-token identity rejection, protected paths/metadata and isolated install/uninstall");
   return 0;
 }

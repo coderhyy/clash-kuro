@@ -58,8 +58,8 @@ export async function buildMacosHelper(target, test = false) {
       const binary = join(temporary, 'tests')
       execFileSync('/usr/bin/clang', [...flags, '-Wno-unused-function', join(source, 'kuro-tun-helper.test.m'), '-o', binary], { stdio: 'inherit' })
       // Tests reject root; Unix sockets and installation fixtures stay in private temporary directories.
-      // The full install/recovery matrix exceeds 30s on hosted runners; individual waits stay bounded.
-      runNativeCheck('native-suite', binary, [], { stdio: 'inherit', timeout: 90_000 })
+      // Allow the 120s native watchdog to fire first, even with process startup and runner delays.
+      runNativeCheck('native-suite', binary, [], { stdio: 'inherit', timeout: 150_000 })
       runNativeCheck('upgrade-suite', binary, ['--upgrade-tests'], { stdio: 'inherit', timeout: 180_000 })
       // Exercise the production client/store against the signed native fixture before removing it.
       const admissionReport = join(temporary, 'admission.json')

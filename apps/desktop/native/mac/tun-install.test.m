@@ -125,7 +125,7 @@ static void SessionActivationTests(void) {
   manifest[@"activationAllowed"]=@YES;CHECK(ValidManifest(manifest,&error));
   NSMutableDictionary *unbound=[manifest mutableCopy];[unbound removeObjectForKey:@"client"];[unbound removeObjectForKey:@"clientInventorySHA256"];CHECK(!ValidManifest(unbound,&error));
   NSString *scripts=[source stringByAppendingPathComponent:@"scripts"];
-  for(NSUInteger scenario=0;scenario<18;scenario++) {
+  for(NSUInteger scenario=0;scenario<18;scenario++) @autoreleasepool {
     NSString *prefix=[base stringByAppendingPathComponent:[NSString stringWithFormat:@"case%lu",(unsigned long)scenario]];FixtureDirectory(prefix);
     manifest[@"activationAllowed"]=scenario==0?@NO:@YES; // Actual completed ordinary-user installation layout.
     Put([scripts stringByAppendingPathComponent:@"manifest.json"],JSONData(manifest),0600);
@@ -172,7 +172,7 @@ static void SessionActivationTests(void) {
   // stopped checkpoint -> uninstall path. Route/DNS acknowledgements are mocks.
   manifest[@"activationAllowed"]=@YES;NSMutableDictionary *realCore=[manifest[@"core"]mutableCopy];realCore[@"sha256"]=Hash([NSData dataWithContentsOfFile:Executable()]);manifest[@"core"]=realCore;
   Put([scripts stringByAppendingPathComponent:@"manifest.json"],JSONData(manifest),0600);
-  for(NSUInteger scenario=0;scenario<11;scenario++) {
+  for(NSUInteger scenario=0;scenario<11;scenario++) @autoreleasepool {
     NSString *prefix=[base stringByAppendingPathComponent:[NSString stringWithFormat:@"stopped%lu",(unsigned long)scenario]];FixtureDirectory(prefix);
     CHECK(BeginClientInstallFromScripts(prefix,geteuid(),NO,scripts,&error));CopyFreshPayload(source,prefix,manifest);
     Put(At(prefix,[State stringByAppendingPathComponent:@"Inbox/mihomo"]),[NSData dataWithContentsOfFile:Executable()],0755);
@@ -230,7 +230,7 @@ static void FreshInstallTests(void) {
   for(NSDictionary *entry in bad) {NSMutableDictionary *invalid=[minimal mutableCopy];invalid[@"files"]=@[entry];CHECK(!InventoryEntries(invalid,NULL));}
   NSMutableDictionary *duplicate=[minimal mutableCopy];duplicate[@"directories"]=@[minimal[@"directories"][0],minimal[@"directories"][0]];CHECK(!InventoryEntries(duplicate,NULL));
   NSMutableDictionary *escape=[minimal mutableCopy];escape[@"links"]=@[@{@"path":@"Contents/Frameworks/link",@"target":@"/etc/hosts"}];CHECK(!InventoryEntries(escape,NULL));
-  for(NSUInteger scenario=0;scenario<19;scenario++) {
+  for(NSUInteger scenario=0;scenario<19;scenario++) @autoreleasepool {
     char temporary[]="/tmp/kuro-fresh-XXXXXX";CHECK(mkdtemp(temporary));char real[PATH_MAX];CHECK(realpath(temporary,real));NSString *base=[NSString stringWithUTF8String:real];
     NSString *source=[base stringByAppendingPathComponent:@"source"],*prefix=[base stringByAppendingPathComponent:@"target"],*sourceBundle=[source stringByAppendingPathComponent:@"fixture.app"];
     FixtureDirectory(prefix);
@@ -369,7 +369,7 @@ static void UpgradeTests(void) {
   UpgradeFixtureInstall(oldSource,oldBlueprint,oldManifest,NO);UpgradeFixtureInstall(oldSource,stoppedBlueprint,oldManifest,YES);
   NSString *scripts=[newSource stringByAppendingPathComponent:@"scripts"];
   // Successful real-file upgrade for both histories, exact immediate uninstall, and a second bounded upgrade.
-  for(NSUInteger history=0;history<2;history++) {
+  for(NSUInteger history=0;history<2;history++) @autoreleasepool {
     NSString *prefix=[base stringByAppendingPathComponent:[NSString stringWithFormat:@"success%lu",(unsigned long)history]];
     CHECK([[NSFileManager defaultManager]copyItemAtPath:history?stoppedBlueprint:oldBlueprint toPath:prefix error:NULL]);
     BOOL began=BeginClientUpgradeFromScripts(prefix,geteuid(),NO,scripts,&error);if(!began)fprintf(stderr,"begin: %s\n",error.UTF8String);CHECK(began);UpgradeFixturePayload(newSource,prefix);
@@ -410,7 +410,7 @@ static void UpgradeTests(void) {
     puts("native upgrade retirement: final unlink + failed sync, repeated no-record sync failure, changed App preservation and successful sync retry; actual exact recovery CLI and uninstall passed");
   }
   // Refuse unapproved metadata/ownership before issuing an upgrade approval.
-  for(NSUInteger scenario=0;scenario<24;scenario++) {
+  for(NSUInteger scenario=0;scenario<24;scenario++) @autoreleasepool {
     NSString *prefix=[base stringByAppendingPathComponent:[NSString stringWithFormat:@"reject%lu",(unsigned long)scenario]];CHECK([[NSFileManager defaultManager]copyItemAtPath:stoppedBlueprint toPath:prefix error:NULL]);
     NSData *newManifestBytes=[NSData dataWithContentsOfFile:[scripts stringByAppendingPathComponent:@"manifest.json"]];
     if(scenario<=4){NSMutableDictionary *bad=[newManifest mutableCopy];if(!scenario)[bad removeObjectForKey:@"installerProtocol"];else bad[@"installerProtocol"]=scenario==1?@3:scenario==2?@YES:scenario==3?@"2":NSNull.null;Put([scripts stringByAppendingPathComponent:@"manifest.json"],JSONData(bad),0600);}
@@ -440,7 +440,7 @@ static void UpgradeTests(void) {
     CHECK([[NSFileManager defaultManager]removeItemAtPath:prefix error:NULL]);
   }
   // Missing whole approved files are removable subsets; truncated/changed bytes remain blocked. Unknown/link content is preserved.
-  for(NSUInteger scenario=0;scenario<5;scenario++) {
+  for(NSUInteger scenario=0;scenario<5;scenario++) @autoreleasepool {
     NSString *prefix=[base stringByAppendingPathComponent:[NSString stringWithFormat:@"stage%lu",(unsigned long)scenario]];CHECK([[NSFileManager defaultManager]copyItemAtPath:stoppedBlueprint toPath:prefix error:NULL]);
     NSDictionary *oldTree=InventoryEntries(FixtureInventory(prefix),NULL);CHECK(BeginClientUpgradeFromScripts(prefix,geteuid(),NO,scripts,&error));UpgradeFixturePayload(newSource,prefix);
     NSString *app=[UpgradeRoot(prefix)stringByAppendingPathComponent:@"Payload/Client.app"],*resource=[app stringByAppendingPathComponent:@"Contents/Resources/app.asar"],*unknown=[app stringByAppendingPathComponent:@"unknown"],*outside=[base stringByAppendingPathComponent:@"outside-protected"];
@@ -460,7 +460,7 @@ static void UpgradeTests(void) {
   }
 
   // Installer interruption inside a file is deliberately NOT an approved subset. No arbitrary bytes are deleted.
-  for(NSString *name in @[@"helper",@"mihomo"]) {
+  for(NSString *name in @[@"helper",@"mihomo"]) @autoreleasepool {
     NSString *prefix=[base stringByAppendingPathComponent:[@"truncated-"stringByAppendingString:name]];CHECK([[NSFileManager defaultManager]copyItemAtPath:stoppedBlueprint toPath:prefix error:NULL]);
     CHECK(BeginClientUpgradeFromScripts(prefix,geteuid(),NO,scripts,&error));UpgradeFixturePayload(newSource,prefix);
     NSString *leaf=[[UpgradeRoot(prefix)stringByAppendingPathComponent:@"Payload/Inbox"]stringByAppendingPathComponent:name];NSData *complete=[NSData dataWithContentsOfFile:leaf];CHECK(complete.length>64);
@@ -478,7 +478,7 @@ static void UpgradeTests(void) {
   UpgradeFault=^BOOL(NSString *point){[points addObject:point];return YES;};CHECK(BeginClientUpgradeFromScripts(sample,geteuid(),NO,scripts,&error));UpgradeFixturePayload(newSource,sample);CHECK(CompleteClientUpgradeFromScripts(sample,geteuid(),NO,scripts,&error));UpgradeFault=nil;
   CHECK([[NSFileManager defaultManager]removeItemAtPath:sample error:NULL]);
   NSDictionary *baseline=InventoryEntries(FixtureInventory(stoppedBlueprint),NULL);
-  for(NSUInteger point=0;point<points.count;point++) {
+  for(NSUInteger point=0;point<points.count;point++) @autoreleasepool {
     NSString *prefix=[base stringByAppendingPathComponent:[NSString stringWithFormat:@"interrupt%lu",(unsigned long)point]];CHECK([[NSFileManager defaultManager]copyItemAtPath:stoppedBlueprint toPath:prefix error:NULL]);
     __block NSUInteger index=0;UpgradeFault=^BOOL(NSString *name){(void)name;return index++!=point;};
     BOOL began=BeginClientUpgradeFromScripts(prefix,geteuid(),NO,scripts,&error),completed=NO;

@@ -819,12 +819,13 @@ static int HeldStopEmptyGroup(uint32_t kind,uint32_t group,void *bytes,int size)
   CHECK(kind==PROC_PGRP_ONLY && group==(uint32_t)getpgrp());memset(bytes,0,(size_t)size);errno=0;return 0;
 }
 static void HeldStopCheckpointTests(void) {
-  CHECK(geteuid()!=0);char temporary[]="/tmp/ks-XXXXXX",canonical[PATH_MAX];CHECK(mkdtemp(temporary)&&realpath(temporary,canonical));NSString *base=@(canonical),*error=nil;
+  CHECK(geteuid()!=0);char temporary[]="/tmp/ks-XXXXXX",canonical[PATH_MAX];CHECK(mkdtemp(temporary)&&realpath(temporary,canonical));NSString *base=@(canonical);
   NSString *source=[base stringByAppendingPathComponent:@"source"],*next=[base stringByAppendingPathComponent:@"next"];
   NSData *binary=[NSData dataWithContentsOfFile:Executable()];
   NSDictionary *manifest=UpgradeFixtureSource(source,@"held-proof-old",@"held-proof original fixture",binary);
   NSDictionary *nextManifest=UpgradeFixtureSource(next,@"held-proof-next",@"held-proof successor fixture",binary);(void)nextManifest;
-  for(NSUInteger scenario=0;scenario<13;scenario++) {
+  for(NSUInteger scenario=0;scenario<13;scenario++) @autoreleasepool {
+    NSString *error=nil;
     NSString *prefix=[base stringByAppendingPathComponent:[NSString stringWithFormat:@"s%lu",(unsigned long)scenario]];
     UpgradeFixtureInstall(source,prefix,manifest,NO);
     NSString *state=At(prefix,State),*path=[state stringByAppendingPathComponent:@"owner.json"],*stopped=[state stringByAppendingPathComponent:@"stopped.json"],*installed=[state stringByAppendingPathComponent:@"installed.json"],*child=[state stringByAppendingPathComponent:@"fixture-child"];
@@ -945,11 +946,13 @@ static NSDictionary *RecoveredStopOwner(NSString *state,NSDictionary *snapshot) 
   CHECK(KuroRestartRecord(record,&error));Put([state stringByAppendingPathComponent:@"owner.json"],JSONData(record),0600);return record;
 }
 static void RecoveredStopCheckpointTests(void) {
-  CHECK(geteuid()!=0);char temporary[]="/tmp/krp-XXXXXX",canonical[PATH_MAX];CHECK(mkdtemp(temporary)&&realpath(temporary,canonical));NSString *base=@(canonical),*error=nil;
+  CHECK(geteuid()!=0);char temporary[]="/tmp/krp-XXXXXX",canonical[PATH_MAX];CHECK(mkdtemp(temporary)&&realpath(temporary,canonical));NSString *base=@(canonical);
   NSString *source=[base stringByAppendingPathComponent:@"source"],*next=[base stringByAppendingPathComponent:@"next"];
   NSData *binary=[NSData dataWithContentsOfFile:Executable()];NSDictionary *manifest=UpgradeFixtureSource(source,@"recovered-old",@"recovered fixture",binary);
   UpgradeFixtureSource(next,@"recovered-next",@"recovered successor",binary);
-  for(NSUInteger scenario=0;scenario<26;scenario++) {
+  // Protected install and recovery checks repeatedly read the fixture binaries into NSData.
+  for(NSUInteger scenario=0;scenario<26;scenario++) @autoreleasepool {
+    NSString *error=nil;
     NSString *prefix=[base stringByAppendingPathComponent:[NSString stringWithFormat:@"s%lu",(unsigned long)scenario]];UpgradeFixtureInstall(source,prefix,manifest,NO);
     NSString *state=At(prefix,State),*ownerPath=[state stringByAppendingPathComponent:@"owner.json"],*stopped=[state stringByAppendingPathComponent:@"stopped.json"],*work=[state stringByAppendingPathComponent:@"session-work"],*helper=[At(prefix,Tools)stringByAppendingPathComponent:@"versions/recovered-old/helper"],*core=[At(prefix,Tools)stringByAppendingPathComponent:@"versions/recovered-old/mihomo"];
     if(scenario!=15)CHECK(KuroMarkSessionStarted(prefix,geteuid(),helper,&error));
@@ -1106,7 +1109,7 @@ static void ServiceTests(void) {
   close(probe); if(!bound)CHECK(!unlink(probePath.fileSystemRepresentation)); CHECK(!rmdir(probeDirectory));
   if(bound)fprintf(stderr,"service fixture requires temporary AF_UNIX bind: %s (errno %d); ordinary-user sandbox permission is required, no Core or network is executed\n",strerror(bindError),bindError);
   CHECK(!bound);
-  for(NSUInteger scenario=0;scenario<29;scenario++) {
+  for(NSUInteger scenario=0;scenario<29;scenario++) @autoreleasepool {
     char temporary[]="/tmp/kuro-service-XXXXXX"; CHECK(mkdtemp(temporary)); char canonical[PATH_MAX]; CHECK(realpath(temporary,canonical));
     NSString *directory=[NSString stringWithUTF8String:canonical];
     NSString *name=scenario==6?@"core-exit":scenario==7?@"core-chunked":scenario==8?@"core-unknown-work":scenario==17?@"core-duplicate-header":scenario==18?@"core-bad-version":scenario==20?@"core-config-changed":scenario==22?@"core-must-not-run":@"core";
