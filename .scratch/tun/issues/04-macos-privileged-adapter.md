@@ -1,11 +1,11 @@
 # macOS 特权 helper
 
-Status: ready-for-agent（批准生产边界收敛，实机异常恢复和升级待验收）
+Status: ready-for-human（PR #3 代码已合入 main `7cd4326`；B/C 实机异常恢复和升级待验收）
 Type: task
-Blocked by: B/C 实机验收需对应候选、CI 和单独批准。
+Blocked by: B/C 实机验收窗口授权（基于暂留的本地故障注入分支 `codex/local-pr3-acceptance-2055f1a`）。
 Owner: macOS helper agent；主会话分配安装/认证文件范围并集成
 
-2026-11-30：按 [ADR-0018](../../../docs/adr/0018-macos-tun-network-boundaries.md#2026-11-30-修订) 保留安装鉴权、准确 Core／utun 和自有 DNS 恢复。实机范围及通过条件见 [08](08-tun-integration-acceptance.md)。以下较早的全局守卫和阻塞记录为历史。
+2026-12-07：PR #3（`7cd4326`）已合入 `main`，已落实 [ADR-0018](../../../docs/adr/0018-macos-tun-network-boundaries.md#2026-11-30-修订) 的生产边界收敛（保留安装鉴权、准确 Core／utun 和自有 DNS 恢复），并移除了实验代码与历史原始取证文件。B/C 实机范围及通过条件见 [08](08-tun-integration-acceptance.md)。以下较早的全局守卫和阻塞记录为历史。
 
 ## 本轮运行期路由核验收敛（2026-11-11，已集成待完整验证）
 

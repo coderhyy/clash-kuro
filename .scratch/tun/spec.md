@@ -1,13 +1,14 @@
 # TUN 与特权 helper
 
-Status: ready-for-agent（产品边界已批准；安全实现与真实验收未完成）
+Status: ready-for-human（PR #3 已于 2026-12-07 合入 main `7cd4326`；macOS 实机 A/B/C 异常恢复与升级卸载验收待执行）
 
 2026-11-03 建立草案，2026-11-04 记录维护者批准的首版产品行为；已接受的产品与生命周期边界以 [ADR-0014](../../docs/adr/0014-macos-tun-lifecycle.md) 为准。安装路线以 [ADR-0015](../../docs/adr/0015-macos-traditional-privileged-helper.md) 为准。任务入口见 `issues/`；正常重开策略见 [ADR-0016](../../docs/adr/0016-macos-tun-manual-start.md)，双栈固定模板见 [ADR-0017](../../docs/adr/0017-macos-tun-dual-stack.md)；LAN/DNS/DIRECT 与无 kill switch 边界见 [ADR-0018](../../docs/adr/0018-macos-tun-network-boundaries.md)，具体参数可技术选定并验证，人工系统操作须等维护者明确说“开始”。
 
-## 当前生产边界与验收范围（2026-11-30）
+## 当前生产边界与验收范围（2026-12-07 更新）
 
-- [ADR-0018](../../docs/adr/0018-macos-tun-network-boundaries.md#2026-11-30-修订) 收敛运行和停止核验到本会话准确 Core、utun 与自有 DNS。无关路由、接口和系统 DNS 变化不会作为拒绝理由。固定 Core 仍管理路由，helper 只恢复账本证明属于本会话的 DNS。
-- 冷启动只读取证已通过，旧超时排查关闭。单测、隔离安装和恢复回归及 macOS／Windows CI 通过后，在同一批准窗口验收正常启停、A 原 owner 断开、B helper 异常恢复，以及 B 通过后接续的 C 升级和卸载。公网 IPv6 见[后续验收](issues/13-public-ipv6-acceptance.md)，不阻塞 PR #3。
+- PR #3（`7cd4326`，等同 `2055f1a`）已合入 `main`，完成 [ADR-0018](../../docs/adr/0018-macos-tun-network-boundaries.md#2026-11-30-修订) 生产边界收敛、实验入口删除及历史原始取证归档清理。
+- 运行和停止核验收敛到本会话准确 Core、utun 与自有 DNS；无关路由、接口和系统 DNS 变化不会作为拒绝理由。固定 Core 仍管理路由，helper 只恢复账本证明属于本会话的 DNS。
+- 冷启动只读取证已通过，旧超时排查关闭。实机仍待单次批准窗口验收正常启停、A 原 owner 断开、B helper 异常恢复，以及 B 通过后接续的 C 升级和卸载（本地故障注入候选分支 `codex/local-pr3-acceptance-2055f1a` 暂留用于该窗口，不合入 `main`）。公网 IPv6 见[后续验收](issues/13-public-ipv6-acceptance.md)。
 
 ## 已验收的冻结候选（2026-11-24）
 

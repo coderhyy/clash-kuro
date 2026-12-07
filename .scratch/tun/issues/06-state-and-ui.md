@@ -1,11 +1,11 @@
 # TUN 接入生命周期
 
-Status: ready-for-agent（正常启停和原 owner 断开的集成验收待执行）
+Status: ready-for-human（PR #3 代码已合入 main `7cd4326`；正常启停和原 owner 断开实机验收待执行）
 Type: task
-Blocked by: 正常启停和 A 阶段实机验收需对应候选、CI 和单独批准。
+Blocked by: 正常启停和 A 阶段实机验收窗口授权（基于暂留的本地故障注入分支 `codex/local-pr3-acceptance-2055f1a`）。
 Owner: TUN 接入 agent；主会话统一 Core/State/桌面公共接口与源码分工
 
-2026-11-30：启停、原 owner 断开及重开关闭按 [08](08-tun-integration-acceptance.md) 验收。无关系统路由及 DNS 动态变化不构成会话归属失败。以下较早的全局守卫和阻塞记录为历史。
+2026-12-07：PR #3（`7cd4326`）已合入 `main`。启停、原 owner 断开及重开关闭按 [08](08-tun-integration-acceptance.md) 实机验收；无关系统路由及 DNS 动态变化不构成会话归属失败。以下较早的全局守卫和阻塞记录为历史。
 
 ## 本轮运行期路由核验收敛（2026-11-11，已集成待完整验证）
 

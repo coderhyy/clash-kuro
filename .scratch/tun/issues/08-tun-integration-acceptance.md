@@ -1,11 +1,11 @@
 # macOS TUN 集成验收
 
-Status: ready-for-agent（冷启动通过；收敛后的单次实机窗口待准备）
+Status: ready-for-human（PR #3 已合入 main `7cd4326`；冷启动通过；收敛后的单次实机窗口待执行）
 Type: validation
-Blocked by: 隔离安装／恢复回归、macOS／Windows CI、冻结产物、实机授权。
+Blocked by: 实机授权窗口（本地验收故障注入分支 `codex/local-pr3-acceptance-2055f1a` 已暂留于 `/Users/hyy/kuro-pr3-evidence/acceptance-2055f1a-source`，验收完成后清理）。
 Owner: 主会话集成与最终验证；验收 agent 准备记录
 
-2026-11-30：旧冷启动超时排查关闭。一次窗口按顺序核验正常启停与格式 1 证明，另以 fresh 安装核验 A 实际 App 原 owner EOF、原 helper 留存及格式 1，随后以独立 fresh 安装核验 B 准确 Core／utun 缺席、重开保持关闭及格式 3。只有 B 通过才在同一安装接续 C，核验格式 2 绑定旧证明、新安装身份和 receipt，最终精确卸载。任一阶段失败先留证和恢复，公网 IPv6 [独立后续](13-public-ipv6-acceptance.md)。以下较早阻塞已被后续结果与修订覆盖。
+2026-12-07：PR #3（`7cd4326`）已合入 `main`，冗余 `codex/*` 诊断分支和旧冷启动 worktree 已清理。旧冷启动超时排查关闭。剩余一次实机窗口按顺序核验正常启停与格式 1 证明，另以 fresh 安装核验 A 实际 App 原 owner EOF、原 helper 留存及格式 1，随后以独立 fresh 安装核验 B 准确 Core／utun 缺席、重开保持关闭及格式 3。只有 B 通过才在同一安装接续 C，核验格式 2 绑定旧证明、新安装身份和 receipt，最终精确卸载。任一阶段失败先留证和恢复，公网 IPv6 [独立后续](13-public-ipv6-acceptance.md)。以下较早阻塞已被后续结果与修订覆盖。
 
 ## 本轮运行期路由核验收敛（2026-11-11，已集成待完整验证）
 
