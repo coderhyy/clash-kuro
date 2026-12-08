@@ -38,7 +38,7 @@ export function createSystemProxy(options: SystemProxyOptions = {}) {
   const exec = options.exec ?? execCommand
   const os = options.os ?? process.platform
   if (os === 'win32') return createWindowsSystemProxy(exec, options)
-  async function run(...args: string[]): Promise<string> {
+  async function runRaw(...args: string[]): Promise<string> {
     if (os !== 'darwin') throw new Error('System Proxy not implemented on this platform')
     const permission = /(?:permission(?:s)?\s+(?:denied|required)|not authorized|not permitted|authorization.*(?:denied|required|failed)|(?:need|require|must).*administrator|administrator.*required|must be root|access.*denied|(?:do not have|insufficient).*permission)/i
     try {
@@ -46,7 +46,7 @@ export function createSystemProxy(options: SystemProxyOptions = {}) {
       const output = `${result.stdout}\n${result.stderr}`
       if (permission.test(output)) throw new SystemProxyPermissionError(output.trim())
       if (/^(?:\*+\s*)?Error:/im.test(output)) throw new Error(output.trim())
-      return result.stdout.trim()
+      return result.stdout
     } catch (error) {
       if (error instanceof SystemProxyPermissionError) throw error
       const details = error as { message?: string; stdout?: string; stderr?: string }
@@ -54,6 +54,9 @@ export function createSystemProxy(options: SystemProxyOptions = {}) {
       if (permission.test(message)) throw new SystemProxyPermissionError(message, { cause: error })
       throw error
     }
+  }
+  async function run(...args: string[]): Promise<string> {
+    return (await runRaw(...args)).trim()
   }
   async function services(): Promise<string[]> {
     const output = await run('-listallnetworkservices')
@@ -93,10 +96,13 @@ export function createSystemProxy(options: SystemProxyOptions = {}) {
     return { enabled: enabled === 'Yes', host, port, authenticated: auth === '1' }
   }
   async function readBypass(service: string): Promise<string[]> {
-    const output = await run('-getproxybypassdomains', service)
+    const stdout = await runRaw('-getproxybypassdomains', service)
+    if (stdout === '') throw new Error(`System Proxy bypass state unknown for ${service}`)
+    const output = stdout.trim()
     if (output === "There aren't any bypass domains set on this service." || output === `There aren't any bypass domains set on ${service}.`) return []
-    const entries = output.split(/\r?\n/)
-    if (!output || entries.some(entry => !entry || /[\0]/.test(entry) || entry === 'Empty')) {
+    // networksetup prints an empty line for an empty ExceptionsList entry.
+    const entries = stdout.replace(/\r?\n$/, '').split(/\r?\n/).filter(entry => entry !== '')
+    if (entries.some(entry => !entry.trim() || /[\r\0]/.test(entry) || entry === 'Empty')) {
       throw new Error(`System Proxy bypass state unknown for ${service}`)
     }
     return entries

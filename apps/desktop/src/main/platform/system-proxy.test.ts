@@ -14,7 +14,10 @@ function fixture() {
     const key = `${args[1]}:${secure ? 'secure' : 'web'}`
     if (args[0] === '-listallnetworkservices') stdout = 'An asterisk (*) denotes that a network service is disabled.\nWi-Fi\n*Disabled VPN\nUSB Ethernet\n'
     if (args[0] === '-getwebproxy' || args[0] === '-getsecurewebproxy') stdout = states.get(key)!
-    if (args[0] === '-getproxybypassdomains') stdout = bypass.get(args[1]!)!.join('\n') || "There aren't any bypass domains set on this service."
+    if (args[0] === '-getproxybypassdomains') {
+      const entries = bypass.get(args[1]!)!
+      stdout = entries.length ? `${entries.join('\n')}\n` : `There aren't any bypass domains set on ${args[1]}.\n`
+    }
     if (args[0] === '-setwebproxy' || args[0] === '-setsecurewebproxy') states.set(key, value(true, args[2], Number(args[3])))
     if (args[0] === '-setwebproxystate' || args[0] === '-setsecurewebproxystate') states.set(key, states.get(key)!.replace(/^Enabled: .+$/m, `Enabled: ${args[2] === 'on' ? 'Yes' : 'No'}`))
     if (args[0] === '-setproxybypassdomains') bypass.set(args[1]!, args[2] === 'Empty' ? [] : args.slice(2))
@@ -35,6 +38,41 @@ test('blank disabled proxies can be enabled and cleared; active non-auth proxy a
   expect(f.bypass.get('Wi-Fi')).toEqual(['corp.local'])
   expect(f.bypass.get('USB Ethernet')).toEqual([])
   expect(f.exec.mock.calls.flat(2)).not.toContain('*Disabled VPN')
+})
+
+test('newline-only bypass can be read, replaced, and restored with networksetup Empty', async () => {
+  const f = fixture()
+  f.bypass.set('Wi-Fi', [''])
+  const before = { host: 'corporate.proxy', port: 8080, bypass: [] }
+
+  expect(await f.proxy.getSystemProxy()).toEqual(before)
+  await f.proxy.setSystemProxy(settings)
+  expect(await f.proxy.getSystemProxy()).toEqual(settings)
+
+  await f.proxy.clearSystemProxy()
+  expect(f.writes()).toContainEqual(['-setproxybypassdomains', 'Wi-Fi', 'Empty'])
+  expect(await f.proxy.getSystemProxy()).toEqual(before)
+})
+
+test.each([
+  { name: 'CRLF-only output', stdout: '\r\n', bypass: [] },
+  { name: 'multiple blank lines', stdout: '\n\n', bypass: [] },
+  { name: 'a leading blank line', stdout: '\n*.local\n', bypass: ['*.local'] },
+  { name: 'a blank line between domains', stdout: '*.local\n\ncorp.local\n', bypass: ['*.local', 'corp.local'] },
+  { name: 'the generic empty message', stdout: "There aren't any bypass domains set on this service.\n", bypass: [] },
+])('reads bypass output with $name', async ({ stdout, bypass }) => {
+  const f = fixture(), original = f.exec.getMockImplementation()!
+  f.exec.mockImplementation(async (file, args) => args[0] === '-getproxybypassdomains'
+    ? { stdout, stderr: '' } : original(file, args))
+  expect((await f.proxy.getSystemProxy())?.bypass).toEqual(bypass)
+})
+
+test.each([' \t\n', 'corp.local\n \t\n', 'corp.local\0\n', '\nEmpty\n', '*.local\rbroken\n'])('rejects invalid bypass output %j', async stdout => {
+  const f = fixture(), original = f.exec.getMockImplementation()!
+  f.exec.mockImplementation(async (file, args) => args[0] === '-getproxybypassdomains'
+    ? { stdout, stderr: '' } : original(file, args))
+  await expect(f.proxy.setSystemProxy(settings)).rejects.toThrow('System Proxy bypass state unknown for Wi-Fi')
+  expect(f.writes()).toEqual([])
 })
 
 test('clear without this instance writing never mutates third-party or matching loopback proxies', async () => {
